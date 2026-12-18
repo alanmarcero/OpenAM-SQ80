@@ -103,9 +103,17 @@ float Es5503Doc::sampleOsc(int n, int active, bool authenticDac) noexcept {
     const uint32_t bank = resolveBank(n, active);
     const uint32_t addr18 = (bank << 16) | base16 | offset;
 
+    const bool isAmMod = (mode == 2u && (n & 1) == 1);
+    const auto writeAmVolume = [this, n, active](uint8_t val) noexcept {
+        if ((n + 1) < active && (osc_[static_cast<size_t>(n + 1)].ctrl & 0x01u) == 0u)
+            osc_[static_cast<size_t>(n + 1)].volume = val;
+    };
+
     const uint8_t raw = (waveRom_ != nullptr) ? waveRom_[addr18 & (kWaveRomSize - 1u)] : 0x80u;
     if (raw == 0x00u) {
-        o.data = 0x80u;
+        o.data = 0x00u;
+        if (isAmMod)
+            writeAmVolume(0x00u);
         haltAndNotify(n, mode);
         return 0.0f;
     }
@@ -143,13 +151,13 @@ float Es5503Doc::sampleOsc(int n, int active, bool authenticDac) noexcept {
         }
     }
 
-    float vol = static_cast<float>(o.volume) * (1.0f / 255.0f);
-    // In Sync/AM mode, odd oscillator amplitude is modulated by even partner's sample.
-    if (mode == 2u && (n & 1) == 1) {
-        const float mod = static_cast<float>(osc_[static_cast<size_t>(n - 1)].data) * (1.0f / 255.0f);
-        vol *= mod;
+    // In AM mode (mode 2, odd osc), silence the modulator and write its raw byte to osc n+1 volume.
+    if (isAmMod) {
+        writeAmVolume(raw);
+        return 0.0f;
     }
 
+    const float vol = static_cast<float>(o.volume) * (1.0f / 255.0f);
     return (pcm - 128.0f) * (1.0f / 128.0f) * vol;
 }
 

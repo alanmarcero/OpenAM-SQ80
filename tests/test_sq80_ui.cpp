@@ -176,7 +176,61 @@ int main() {
             check(std::abs(restoredCutoff - 42.0f) < 0.5f, "State restores APVTS cutoff");
         }
 
-        // 11. Fitted width helper for 1280x720 screens.
+        // 11. SafetyLimiter Lookahead PDC and zeroLatencyMode fallback.
+        {
+            const int lookahead = static_cast<int>(suite::SafetyLimiter::Mode::Lookahead);
+            const int modes[] = {
+                static_cast<int>(suite::SafetyLimiter::Mode::Off),
+                static_cast<int>(suite::SafetyLimiter::Mode::SoftClip),
+                static_cast<int>(suite::SafetyLimiter::Mode::Brickwall)
+            };
+            for (int m : modes) {
+                auto s = proc->extendedSettings();
+                s.rt.limiterMode = m;
+                s.rt.zeroLatencyMode = false;
+                proc->applyExtendedSettings(s);
+                check(proc->getLatencySamples() == 0, "Non-lookahead limiter modes report 0 latency");
+            }
+
+            auto s = proc->extendedSettings();
+            s.rt.limiterMode = lookahead;
+            s.rt.zeroLatencyMode = false;
+            proc->applyExtendedSettings(s);
+            check(proc->getLatencySamples() == suite::SafetyLimiter::kLookaheadSamples,
+                  "Lookahead mode reports 64 samples of latency");
+
+            juce::MemoryBlock lookMb;
+            proc->getStateInformation(lookMb);
+            auto procLook = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            procLook->setStateInformation(lookMb.getData(), static_cast<int>(lookMb.getSize()));
+            check(procLook->getLatencySamples() == suite::SafetyLimiter::kLookaheadSamples,
+                  "State round-trip restores 64-sample lookahead latency");
+
+            s.rt.zeroLatencyMode = true;
+            proc->applyExtendedSettings(s);
+            check(proc->getLatencySamples() == 0, "Lookahead + zeroLatencyMode reports 0 latency");
+
+            juce::MemoryBlock zeroMb;
+            proc->getStateInformation(zeroMb);
+            auto procZero = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            procZero->setStateInformation(zeroMb.getData(), static_cast<int>(zeroMb.getSize()));
+            check(procZero->getLatencySamples() == 0, "State round-trip restores 0 latency with zeroLatencyMode");
+
+            suite::SafetyLimiter lim;
+            lim.prepare(48000.0);
+            lim.setMasterVolumeDb(0.0f);
+            lim.setCeilingDb(-0.3f);
+            lim.setMode(suite::SafetyLimiter::effectiveMode(lookahead, true));
+            float impL[128]{};
+            float impR[128]{};
+            impL[0] = 0.5f;
+            impR[0] = 0.5f;
+            lim.process(impL, impR, 128);
+            check(lim.mode() == suite::SafetyLimiter::Mode::Brickwall && impL[0] > 0.25f && std::abs(impL[64]) < 1e-6f,
+                  "Lookahead + zeroLatencyMode falls back to Brickwall with 0-sample impulse delay");
+        }
+
+        // 12. Fitted width helper for 1280x720 screens.
         {
             const int w = sq80_plugin::OpenAMSQ80Editor::computeFittedWidth(1440, 570, 1240, 660);
             check(w <= 1240 && w >= 640, "computeFittedWidth fits 1280x720 display");

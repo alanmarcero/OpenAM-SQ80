@@ -177,7 +177,7 @@ private:
             // DAC 0xFF (~1.0) into clean self-oscillation during MASTER -> FILTER autotune.
             const double rNorm = std::clamp(static_cast<double>(resSmooth_), 0.0, 1.0);
             k_ = (rNorm > 0.0) ? (4.18 * std::pow(rNorm, 0.90)) : 0.0;
-            inComp_ = 1.0 + 0.34 * k_;
+            inComp_ = 1.0 + k_;
             coeffDirty = true;
         }
 

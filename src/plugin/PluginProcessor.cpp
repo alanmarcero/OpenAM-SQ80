@@ -119,6 +119,7 @@ void OpenAMSQ80Processor::initAfterConstruction() {
     settings_.useClassicBender = false;
     keybedVisible_.store(settings_.keyboardVisible, std::memory_order_release);
     pushRtSettings();
+    updateReportedLatency();
 
     loadFactoryBank();
     if (!banks_.empty() && !banks_[0].patches.empty()) {
@@ -980,7 +981,7 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         postFx_.process(outL, outR, numSamples, rt.postFx, bpm);
     }
 
-    limiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    limiter_.setMode(suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode));
     limiter_.setMasterVolumeDb(rt.masterVolumeDb);
     limiter_.setCeilingDb(rt.limiterCeilingDb);
     limiter_.process(outL, outR, numSamples);
@@ -1164,10 +1165,16 @@ void OpenAMSQ80Processor::pushRtSettings() noexcept {
     rtSettingsBuf_.publish(settings_.rt);
 }
 
+void OpenAMSQ80Processor::updateReportedLatency() {
+    const auto eff = suite::SafetyLimiter::effectiveMode(settings_.rt.limiterMode, settings_.rt.zeroLatencyMode);
+    setLatencySamples(suite::SafetyLimiter::latencyForMode(eff));
+}
+
 void OpenAMSQ80Processor::applyExtendedSettings(const suite::ExtendedSettings& s) {
     settings_ = s;
     settings_.useClassicBender = false;
     pushRtSettings();
+    updateReportedLatency();
     if (lastSession_ != nullptr)
         lastSession_->markDirty();
 }
@@ -1300,6 +1307,7 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
         settings_.fromXml(extXml);
         settings_.useClassicBender = false;
         pushRtSettings();
+        updateReportedLatency();
     }
     if (auto* abXml = xml->getChildByName("OpenAMAbCompare"))
         abSlots_.fromXml(abXml);

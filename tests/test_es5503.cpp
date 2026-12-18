@@ -114,6 +114,83 @@ int main() {
     check(doc.read(0xE2u) == 0x11u, "ADC read returns prior conversion 0x11");
     check(doc.read(0xE2u) == 0x22u, "ADC read returns prior conversion 0x22");
 
+    // 6. Mode 2 AM (odd osc): silenced itself, writes raw wave byte to osc[n+1].volume.
+    rom[0x00300] = 0xC0u; // modulator sample
+    rom[0x00301] = 0x00u; // halt sentinel
+    rom[0x00400] = 0xFFu; // carrier sample (+127/128)
+    doc.reset();
+    doc.write(0xE1u, 0x2Eu); // 24 active oscs
+    doc.write(0x80u + 1u, 0x03u); // osc 1 ptr = 0x0300
+    doc.write(0x40u + 1u, 0x00u); // osc 1 vol = 0 (must be ignored in AM mode)
+    doc.write(0x00u + 1u, 0x00u); // freq = 0
+    doc.write(0x20u + 1u, 0x00u);
+    doc.write(0xC0u + 1u, 0x00u);
+    doc.write(0x80u + 2u, 0x04u); // osc 2 ptr = 0x0400
+    doc.write(0x40u + 2u, 0x10u); // osc 2 vol (must be overwritten by 0xC0)
+    doc.write(0x00u + 2u, 0x00u);
+    doc.write(0x20u + 2u, 0x00u);
+    doc.write(0xC0u + 2u, 0x00u);
+    doc.write(0xA0u + 1u, 0x04u); // osc 1: mode 2 (AM), CA=0, running
+    doc.write(0xA0u + 2u, 0x10u); // osc 2: mode 0, CA=1, running
+    doc.stepScan(out, true);
+    check(out[0] == 0.0f, "AM odd osc 1 emits no audio on its own channel");
+    check(doc.osc(2).volume == 0xC0u, "AM odd osc 1 writes raw sample 0xC0 to osc 2 volume regardless of osc 1 volume");
+    const float expectedCarrier = ((255.0f - 128.0f) / 128.0f) * (float(0xC0u) / 255.0f);
+    check(std::fabs(out[1] - expectedCarrier) < 1e-5f, "AM carrier osc 2 uses modulated volume from osc 1");
+
+    // 7. Mode 2 AM odd osc 3 ignores osc 2 data and writes osc 4 volume (only when osc 4 running).
+    doc.write(0x80u + 3u, 0x03u); // ptr = 0x0300 (0xC0)
+    doc.write(0x40u + 3u, 0x00u);
+    doc.write(0x00u + 3u, 0x00u);
+    doc.write(0x20u + 3u, 0x00u);
+    doc.write(0xC0u + 3u, 0x00u);
+    doc.write(0x40u + 4u, 0x55u); // halted osc 4 must not be overwritten
+    doc.write(0xA0u + 4u, 0x21u); // CA=2, halted
+    doc.write(0xA0u + 3u, 0x24u); // osc 3: mode 2 (AM), CA=2, running
+    doc.stepScan(out, true);
+    check(doc.osc(4).volume == 0x55u, "AM odd osc 3 does not overwrite halted osc 4 volume");
+    doc.write(0xA0u + 4u, 0x20u); // osc 4 running
+    doc.stepScan(out, true);
+    check(doc.osc(4).volume == 0xC0u, "AM odd osc 3 writes raw sample 0xC0 to running osc 4 volume");
+
+    // 8. Mode 2 even osc 0 still hard-syncs osc 1 acc = 0 on wrap.
+    doc.reset();
+    doc.write(0xE1u, 0x2Eu);
+    doc.write(0x80u + 0u, 0x04u);
+    doc.write(0x40u + 0u, 0xFFu);
+    doc.write(0x00u + 0u, 0x00u);
+    doc.write(0x20u + 0u, 0xFFu); // large freq -> wraps in 3 ticks (accLimit = 2^17)
+    doc.write(0xC0u + 0u, 0x00u); // WTS=0, RES=0
+    doc.write(0x80u + 1u, 0x04u);
+    doc.write(0x00u + 1u, 0x10u);
+    doc.write(0x20u + 1u, 0x00u);
+    doc.write(0xC0u + 1u, 0x00u);
+    doc.write(0xA0u + 0u, 0x04u); // even osc 0: mode 2 (SYNC), running
+    doc.write(0xA0u + 1u, 0x00u); // osc 1: mode 0, running
+    doc.stepScan(out, true);
+    doc.stepScan(out, true);
+    doc.stepScan(out, true);
+    check(doc.osc(1).acc == 0x10u, "SYNC even osc 0 resets osc 1 acc to 0 on wrap (before osc 1 advances)");
+
+    // 9. 0x00 halt sentinel on an AM modulator writes 0x00 to o.data and osc[n+1].volume.
+    doc.reset();
+    doc.write(0xE1u, 0x2Eu);
+    doc.write(0x80u + 1u, 0x03u); // offset 0 -> 0xC0, offset 1 -> 0x00
+    doc.write(0x00u + 1u, 0x00u);
+    doc.write(0x20u + 1u, 0x02u); // freq = 0x0200 -> 1 sample/tick when shift=9
+    doc.write(0xC0u + 1u, 0x00u);
+    doc.write(0x80u + 2u, 0x04u);
+    doc.write(0x40u + 2u, 0x77u);
+    doc.write(0xC0u + 2u, 0x00u);
+    doc.write(0xA0u + 1u, 0x04u); // AM modulator running
+    doc.write(0xA0u + 2u, 0x10u); // carrier running
+    doc.stepScan(out, true); // reads 0xC0
+    check(doc.osc(2).volume == 0xC0u, "AM modulator updates carrier volume before sentinel");
+    doc.stepScan(out, true); // reads 0x00 sentinel
+    check(doc.osc(1).data == 0x00u, "0x00 sentinel sets AM modulator data to 0x00");
+    check(doc.osc(2).volume == 0x00u, "0x00 sentinel on AM modulator sets osc[n+1].volume to 0x00");
+    check((doc.osc(1).ctrl & 0x01u) != 0u, "0x00 sentinel halts AM modulator");
+
     std::printf("test_es5503: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

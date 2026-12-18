@@ -72,6 +72,41 @@ int main() {
     }
     check(std::sqrt(selfSum / 4000.0) > 0.05, "Res=0xFF sustains self-oscillation");
 
+    // 5. Constant passband gain across resonance settings (within +/-0.5 dB of resDac=0).
+    auto measurePassbandRms = [&v](uint8_t res) {
+        v.reset();
+        double sum = 0.0;
+        constexpr int kSettle = 2400;
+        constexpr int kTotal = 7200; // 5 full cycles of 50 Hz after settle
+        for (int i = 0; i < kTotal; ++i) {
+            const float in = static_cast<float>(0.1 * std::sin(2.0 * 3.14159265358979323846 * 50.0 * i / 48000.0));
+            float l = 0.0f, r = 0.0f;
+            v.process8Bit(in, 0xB0u, res, 0xFFu, 0x80u, l, r);
+            if (i >= kSettle)
+                sum += double(l) * double(l);
+        }
+        return std::sqrt(sum / double(kTotal - kSettle));
+    };
+    const double refRms = measurePassbandRms(0u);
+    const uint8_t resValues[] = {64u, 128u, 192u, 235u};
+    for (uint8_t res : resValues) {
+        const double rms = measurePassbandRms(res);
+        const double diffDb = 20.0 * std::log10(std::max(rms, 1e-12) / std::max(refRms, 1e-12));
+        check(std::fabs(diffDb) <= 0.5, "CEM3379 passband gain stays within +/-0.5 dB across resonance");
+    }
+
+    // 6. Full-scale step transient at max resonance remains finite and bounded.
+    v.reset();
+    bool stepFiniteBounded = true;
+    for (int i = 0; i < 4800; ++i) {
+        const float in = (i >= 400) ? 1.0f : 0.0f;
+        float l = 0.0f, r = 0.0f;
+        v.process8Bit(in, 0xB0u, 0xFFu, 0xFFu, 0x80u, l, r);
+        if (!std::isfinite(l) || !std::isfinite(r) || std::fabs(l) > 2.0f || std::fabs(r) > 2.0f)
+            stepFiniteBounded = false;
+    }
+    check(stepFiniteBounded, "Full-scale step at res=0xFF stays finite and bounded");
+
     std::printf("test_cem3379: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

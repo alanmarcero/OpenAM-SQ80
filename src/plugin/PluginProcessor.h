@@ -209,6 +209,7 @@ private:
     juce::MemoryBlock capturePatchBlock() const;
     void applyPatchBlock(const juce::MemoryBlock& mb);
     void pushRtSettings() noexcept;
+    void updateReportedLatency();
     const StoredBank* findBank(const juce::String& id) const noexcept;
     StoredBank* findBankMut(const juce::String& id) noexcept;
 

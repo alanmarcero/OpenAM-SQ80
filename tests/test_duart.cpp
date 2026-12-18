@@ -73,6 +73,26 @@ int main() {
     d.stepCpuCycles(Duart::kKpcByteCycles + 1, false);
     check((d.srb() & Duart::kSrTxRdy) != 0u, "TxRDYB returns after shift period");
 
+    // 6. Counter mode 3 (ACR=$31, X1/CLK / 16 = 250 kHz): 16,000 E-cycles (8 ms) = 2,000 ticks.
+    d.reset();
+    d.write(0x06u, 0xFFu);
+    d.write(0x07u, 0xFFu);
+    d.write(0x04u, 0x31u);
+    (void)d.read(0x0Eu); // Start C/T
+    d.stepCpuCycles(16000, false);
+    const uint16_t ctMode3 = static_cast<uint16_t>((uint16_t(d.read(0x06u)) << 8) | d.read(0x07u));
+    check(ctMode3 == 0xF82Fu, "Counter mode 3 (ACR=$31) ticks at X1/CLK / 16 (0xFFFF - 2000 = 0xF82F)");
+
+    // 7. Counter mode 2 (ACR=$21, external TxCB) must not clock from X1/CLK.
+    d.reset();
+    d.write(0x06u, 0xFFu);
+    d.write(0x07u, 0xFFu);
+    d.write(0x04u, 0x21u);
+    (void)d.read(0x0Eu); // Start C/T
+    d.stepCpuCycles(16000, false);
+    const uint16_t ctMode2 = static_cast<uint16_t>((uint16_t(d.read(0x06u)) << 8) | d.read(0x07u));
+    check(ctMode2 == 0xFFFFu, "Counter mode 2 (ACR=$21) does not clock from X1/CLK");
+
     std::printf("test_duart: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

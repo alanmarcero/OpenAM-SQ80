@@ -249,12 +249,10 @@ void Mc68681Duart::stepTimer(int eCycles) noexcept {
         return;
     const uint8_t mode = static_cast<uint8_t>((acr_ >> 4) & 0x07u);
     uint32_t ticks = 0u;
-    // X1/CLK is 4 MHz = 2 * E-clock (2 MHz).
-    if (mode == 2u || mode == 3u)
-        ticks = static_cast<uint32_t>(eCycles) * 2u;
+    // X1/CLK is 4 MHz = 2 * E-clock (2 MHz); modes 3 and 7 divide X1/CLK by 16 (250 kHz).
     if (mode == 6u)
         ticks = static_cast<uint32_t>(eCycles) * 2u;
-    if (mode == 7u) {
+    if (mode == 3u || mode == 7u) {
         ctSubDiv_ += static_cast<uint32_t>(eCycles) * 2u;
         ticks = ctSubDiv_ >> 4;
         ctSubDiv_ &= 0x0Fu;
