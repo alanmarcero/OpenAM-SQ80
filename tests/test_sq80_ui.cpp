@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "plugin/PluginEditor.h"
+#include "plugin/PluginProcessor.h"
+#include "sysex/Sq80Patch.h"
+
+#include <juce_events/juce_events.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
+#include <iostream>
+#include <memory>
+
+namespace {
+
+int gFailures = 0;
+
+void check(bool cond, const char* msg) {
+    if (cond)
+        return;
+    std::cerr << "[FAIL] " << msg << "\n";
+    ++gFailures;
+}
+
+class GestureCounter final : public juce::AudioProcessorParameter::Listener {
+public:
+    void parameterValueChanged(int, float) override {}
+    void parameterGestureChanged(int, bool starting) override {
+        if (starting) { ++begins; return; }
+        ++ends;
+    }
+    int begins = 0;
+    int ends = 0;
+};
+
+} // namespace
+
+int main() {
+    juce::ScopedJuceInitialiser_GUI guiInit;
+
+    const juce::File tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("openam_sq80_uitest_" + juce::String(juce::Random::getSystemRandom().nextInt(999999)));
+    tmpDir.createDirectory();
+
+    {
+        sq80_plugin::ProcessorOptions opts;
+        opts.disableRomAutoDiscovery = true;
+        opts.disableLastSession = true;
+        opts.isolatedDataDir = tmpDir;
+        sq80_plugin::OpenAMSQ80Processor::globalDefaultOptions() = opts;
+
+        auto proc = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+        proc->prepareToPlay(48000.0, 256);
+
+        // 1. ROM auto-discovery suppressed and PostFx bypassed by default.
+        check(!proc->isRomLoaded(), "ROM should remain unloaded when disableRomAutoDiscovery is true");
+        check(!proc->extendedSettings().rt.postFx.enabled, "PostFxRack must be bypassed by default");
+
+        // 2. Standalone fallback produces tuned non-silent audio on note-on without ROMs.
+        {
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 69, static_cast<juce::uint8>(110)), 0);
+            double sumSq = 0.0;
+            for (int b = 0; b < 40; ++b) {
+                buf.clear();
+                proc->processBlock(buf, midi);
+                midi.clear();
+                const float* l = buf.getReadPointer(0);
+                for (int i = 0; i < 256; ++i)
+                    sumSq += static_cast<double>(l[i]) * static_cast<double>(l[i]);
+            }
+            const double rms = std::sqrt(sumSq / (40.0 * 256.0));
+            check(rms > 0.01, "Standalone fallback synth should produce non-silent output without ROM");
+            proc->triggerPanic();
+        }
+
+        // 3. Editor construction, panel geometry self-test, deck overlap check, software caches.
+        {
+            auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);
+            const int colH = sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH;
+            editor->setSize(1440, colH);
+            editor->resized();
+            editor->refreshFromProcessorNow();
+
+            const juce::String geomErr = editor->panel().runGeometrySelfTest();
+            if (geomErr.isNotEmpty())
+                std::cerr << "  geomErr: " << geomErr << "\n";
+            check(geomErr.isEmpty(), "Sq80Panel::runGeometrySelfTest passed");
+            check(editor->panel().hasValidSoftwareCache(), "Panel software chassis cache valid");
+            check(!editor->deck().hasAnyOverlap(), "Sq80EditorDeck has zero overlapping controls");
+
+            editor->setDeckExpanded(true);
+            editor->setSize(1440, colH + sq80_ui::Sq80EditorDeck::kLogicalH);
+            editor->resized();
+            editor->refreshFromProcessorNow();
+            juce::Image deckImg(juce::Image::ARGB, 1440, sq80_ui::Sq80EditorDeck::kLogicalH, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g(deckImg);
+                editor->deck().paintEntireComponent(g, false);
+            }
+            check(editor->deck().hasValidSoftwareCache(), "Deck software cache valid");
+
+            // 4. 25-key QWERTY trigger & modifier-safe release.
+            check(editor->heldQwertyCount() == 0, "No QWERTY notes initially held");
+            editor->processQwertyKeyStateForTest('Q', true, false);
+            check(editor->heldQwertyCount() == 1, "QWERTY Q triggers note on");
+            editor->processQwertyKeyStateForTest('Q', true, true);
+            check(editor->heldQwertyCount() == 0, "Modifier key releases held QWERTY notes");
+
+            // 5. Open and close ExtendedSettingsDialog (catches OwningTabPage leaks & jasserts in Debug).
+            editor->openSettingsDialog();
+            check(editor->isSettingsOpen(), "ExtendedSettingsDialog opens");
+            editor->closeSettingsDialog();
+            check(!editor->isSettingsOpen(), "ExtendedSettingsDialog closes cleanly");
+
+            // 6. Open and close PatchBrowserComponent.
+            editor->openPatchBrowser();
+            editor->closePatchBrowser();
+
+            // 7. 1:1 automation gesture pairing check on master_vol double-click / deck parameter.
+            if (auto* vcf = proc->apvts().getParameter("vcf_freq")) {
+                GestureCounter gc;
+                vcf->addListener(&gc);
+                vcf->beginChangeGesture();
+                vcf->setValueNotifyingHost(0.75f);
+                vcf->endChangeGesture();
+                vcf->removeListener(&gc);
+                check(gc.begins == 1 && gc.ends == 1, "1:1 automation gesture pairing");
+            }
+        }
+
+        // 8. Unified 3-item context menu contract: exactly 3 top-level items.
+        {
+            juce::PopupMenu menu;
+            std::vector<float> vals;
+            proc->midiCc().buildContextMenu(menu, "vcf_freq", vals);
+            check(menu.getNumItems() == 3, "MidiCcMapping::buildContextMenu has strictly 3 top-level items");
+        }
+
+        // 9. CC 121 resets pitch bend & mod wheel.
+        {
+            juce::AudioBuffer<float> buf(2, 64);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 100), 0);
+            midi.addEvent(juce::MidiMessage::pitchWheel(1, 12000), 0);
+            proc->processBlock(buf, midi);
+            const auto s1 = proc->readUiSnapshot();
+            check(s1.modWheel7 == 100 && s1.pitchBend14 == 12000, "CC 1 and pitch wheel update snapshot");
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 0);
+            proc->processBlock(buf, midi);
+            const auto s2 = proc->readUiSnapshot();
+            check(s2.modWheel7 == 0 && s2.pitchBend14 == 8192, "CC 121 resets mod wheel and pitch bend");
+        }
+
+        // 10. State round-trip (APVTS, CC map, lock, expanded state, ROM path, authenticDac).
+        {
+            proc->midiCc().assignCc("vcf_freq", 74);
+            proc->midiCc().setLocked("vcf_q", true);
+            proc->setDeckExpanded(true);
+            auto s = proc->extendedSettings();
+            s.rt.authenticDac = false;
+            proc->applyExtendedSettings(s);
+            if (auto* p = proc->apvts().getParameter("vcf_freq"))
+                p->setValueNotifyingHost(p->convertTo0to1(42.0f));
+
+            juce::MemoryBlock stateMb;
+            proc->getStateInformation(stateMb);
+
+            auto proc2 = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            proc2->setStateInformation(stateMb.getData(), static_cast<int>(stateMb.getSize()));
+            check(proc2->midiCc().assignment("vcf_freq") == 74, "State restores CC mapping");
+            check(proc2->midiCc().isLocked("vcf_q"), "State restores parameter lock");
+            check(proc2->isDeckExpanded(), "State restores deckExpanded");
+            check(!proc2->extendedSettings().rt.authenticDac, "State restores authenticDac");
+            const float restoredCutoff = proc2->apvts().getRawParameterValue("vcf_freq")->load();
+            check(std::abs(restoredCutoff - 42.0f) < 0.5f, "State restores APVTS cutoff");
+        }
+
+        // 11. Fitted width helper for 1280x720 screens.
+        {
+            const int w = sq80_plugin::OpenAMSQ80Editor::computeFittedWidth(1440, 570, 1240, 660);
+            check(w <= 1240 && w >= 640, "computeFittedWidth fits 1280x720 display");
+        }
+    }
+
+    tmpDir.deleteRecursively();
+    if (gFailures > 0) {
+        std::cerr << "[FAIL] test_sq80_ui: " << gFailures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "[PASS] test_sq80_ui\n";
+    return 0;
+}

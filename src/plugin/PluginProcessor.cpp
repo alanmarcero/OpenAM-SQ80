@@ -1,0 +1,1426 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "plugin/PluginProcessor.h"
+#include "plugin/PluginEditor.h"
+#include "Sq80BinaryData.h"
+
+#if defined(OPENAM_SQ80_HAS_EMBEDDED_ROM) && OPENAM_SQ80_HAS_EMBEDDED_ROM
+ #include "Sq80EmbeddedRomData.h"
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <random>
+
+namespace sq80_plugin {
+
+namespace {
+
+bool isNoRomFlagPresent() {
+    if (const char* env = std::getenv("OPENAM_SQ80_NOROM")) {
+        if (env[0] == '1')
+            return true;
+    }
+    const auto args = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    for (const auto& a : args) {
+        if (a == "--norom")
+            return true;
+    }
+    return false;
+}
+
+#if defined(OPENAM_SQ80_HAS_EMBEDDED_ROM) && OPENAM_SQ80_HAS_EMBEDDED_ROM
+bool isSafeZipData(const uint8_t* p, size_t len) noexcept {
+    return len >= 4u && p[0] == 'P' && p[1] == 'K' && p[2] == 3u && p[3] == 4u;
+}
+#endif
+
+void copyRomPathList(const juce::String& savedPath, std::vector<juce::File>& out) {
+    if (savedPath.isNotEmpty())
+        out.emplace_back(savedPath);
+    const auto docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    out.push_back(docs.getChildFile("OpenAM-SQ80/ROMs"));
+    out.push_back(docs.getChildFile("OpenAM-SQ80/roms"));
+    out.push_back(docs.getChildFile("Alan Marcero/OpenAM-SQ80/ROMs"));
+    out.push_back(juce::File::getCurrentWorkingDirectory().getChildFile("roms"));
+    const auto exeDir = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+    out.push_back(exeDir.getChildFile("roms"));
+    out.push_back(exeDir);
+    const auto modDir = juce::File::getSpecialLocation(juce::File::currentApplicationFile).getParentDirectory();
+    if (modDir != exeDir) {
+        out.push_back(modDir.getChildFile("roms"));
+        out.push_back(modDir);
+    }
+    out.push_back(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"));
+}
+
+void copyCString(char* dst, size_t cap, const std::string& src) noexcept {
+    if (cap == 0u)
+        return;
+    const size_t n = std::min(cap - 1u, src.size());
+    std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+}
+
+bool tryLoadSingleRomBlob(sq80::Sq80RomSet& set, const juce::File& file) {
+    if (!file.exists())
+        return false;
+    return sq80::ingestRomPath(set, file.getFullPathName().toStdString());
+}
+
+} // namespace
+
+ProcessorOptions& OpenAMSQ80Processor::globalDefaultOptions() noexcept {
+    static ProcessorOptions opts;
+    return opts;
+}
+
+OpenAMSQ80Processor::OpenAMSQ80Processor() : OpenAMSQ80Processor(globalDefaultOptions()) {}
+
+OpenAMSQ80Processor::OpenAMSQ80Processor(const ProcessorOptions& opts)
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+      opts_(opts),
+      apvts_(*this, nullptr, "OpenAMSQ80Params", sq80_params::createLayout()),
+      midiCc_(apvts_),
+      patchManager_("OpenAM-SQ80"),
+      board_(std::make_unique<sq80::Sq80Board>()) {
+    if (isNoRomFlagPresent())
+        opts_.disableRomAutoDiscovery = true;
+    initAfterConstruction();
+}
+
+OpenAMSQ80Processor::~OpenAMSQ80Processor() {
+    if (lastSession_ != nullptr)
+        lastSession_->shutdown();
+    for (const auto& s : specs_)
+        apvts_.removeParameterListener(s.id, this);
+    apvts_.removeParameterListener("master_vol", this);
+    apvts_.removeParameterListener("data_slider", this);
+}
+
+void OpenAMSQ80Processor::initAfterConstruction() {
+    specs_ = sq80_params::patchSpecs();
+    rawParams_.reserve(specs_.size());
+    for (const auto& s : specs_) {
+        rawParams_.push_back(apvts_.getRawParameterValue(s.id));
+        apvts_.addParameterListener(s.id, this);
+    }
+    masterVolRaw_ = apvts_.getRawParameterValue("master_vol");
+    dataSliderRaw_ = apvts_.getRawParameterValue("data_slider");
+    apvts_.addParameterListener("master_vol", this);
+    apvts_.addParameterListener("data_slider", this);
+
+    if (opts_.isolatedDataDir != juce::File()) {
+        opts_.isolatedDataDir.createDirectory();
+        patchManager_.setDatabaseFile(opts_.isolatedDataDir.getChildFile("patch-db.json"));
+    }
+
+    settings_.loadDefaults("OpenAM-SQ80", settingsFile());
+    settings_.useClassicBender = false;
+    keybedVisible_.store(settings_.keyboardVisible, std::memory_order_release);
+    pushRtSettings();
+
+    loadFactoryBank();
+    if (!banks_.empty() && !banks_[0].patches.empty()) {
+        currentRawPatch_ = banks_[0].patches[0];
+        rtLastEditBuf_ = currentRawPatch_;
+        const auto p = sq80::unpackPatch(currentRawPatch_.data());
+        standalone_.setPatch(p);
+        syncApvtsFromPatch(p);
+    }
+
+    patchManager_.setCartridgeSlots({
+        {"cart_a", "Cartridge A", {}},
+        {"cart_b", "Cartridge B", {}}
+    });
+
+    if (!opts_.disableRomAutoDiscovery)
+        runRomAutoDiscovery();
+
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        refreshFallbackVfdLocked();
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+    const auto initBlock = capturePatchBlock();
+    abSlots_.captureCurrentIntoActive(initBlock);
+    undo_.reset(initBlock);
+
+    if (!opts_.disableLastSession && opts_.isolatedDataDir == juce::File()) {
+        lastSession_ = std::make_unique<suite::LastSessionState>(*this, "OpenAM-SQ80");
+        lastSession_->initialize();
+    }
+}
+
+juce::File OpenAMSQ80Processor::settingsFile() const {
+    if (opts_.isolatedDataDir != juce::File())
+        return opts_.isolatedDataDir.getChildFile("extended-preferences.xml");
+    return {};
+}
+
+void OpenAMSQ80Processor::loadFactoryBank() {
+    banks_.clear();
+    StoredBank factory;
+    factory.id = "sq80_factory";
+    factory.name = "INT Factory v1.80";
+    factory.kind = suite::BankKind::Factory;
+    const auto* ptr = reinterpret_cast<const uint8_t*>(Sq80BinaryData::sq80_factory_v180_syx);
+    factory.patches = sq80::extractPatchesFromSysexBuffer(ptr, static_cast<size_t>(Sq80BinaryData::sq80_factory_v180_syxSize));
+    if (factory.patches.empty())
+        factory.patches.push_back(sq80::packPatch(sq80::makeInitPatch()));
+    banks_.push_back(std::move(factory));
+    rebuildPatchManager();
+}
+
+void OpenAMSQ80Processor::rebuildPatchManager() {
+    std::vector<suite::BankRecord> recs;
+    recs.reserve(banks_.size());
+    for (size_t bi = 0u; bi < banks_.size(); ++bi) {
+        const auto& b = banks_[bi];
+        suite::BankRecord br;
+        br.id = b.id;
+        br.name = b.name;
+        br.kind = b.kind;
+        br.readOnly = (b.kind == suite::BankKind::Factory);
+        br.originalIndex = static_cast<int>(bi);
+        br.patches.reserve(b.patches.size());
+        for (size_t si = 0u; si < b.patches.size(); ++si) {
+            suite::PatchRecord pr;
+            pr.uri = b.id + "::" + juce::String(static_cast<int>(si));
+            pr.bankId = b.id;
+            pr.bankIndex = static_cast<int>(bi);
+            pr.slotIndex = static_cast<int>(si);
+            pr.name = juce::String(sq80::patchName(b.patches[si].data())).trim();
+            pr.stdCategory = suite::mapNativeCategoryToStandard({}, pr.name);
+            pr.contentHash = suite::fnv1a64(b.patches[si].data(), sq80::kPatchSize);
+            pr.readOnly = br.readOnly;
+            br.patches.push_back(std::move(pr));
+        }
+        recs.push_back(std::move(br));
+    }
+    patchManager_.setBanks(std::move(recs));
+}
+
+void OpenAMSQ80Processor::tryLoadEmbeddedRom(sq80::Sq80RomSet& set) const {
+#if defined(OPENAM_SQ80_HAS_EMBEDDED_ROM) && OPENAM_SQ80_HAS_EMBEDDED_ROM
+    for (int i = 0; i < Sq80EmbeddedRomData::namedResourceListSize; ++i) {
+        int sz = 0;
+        const char* raw = Sq80EmbeddedRomData::getNamedResource(Sq80EmbeddedRomData::namedResourceList[i], sz);
+        if (raw == nullptr || sz <= 0)
+            continue;
+        const auto* u = reinterpret_cast<const uint8_t*>(raw);
+        if (isSafeZipData(u, static_cast<size_t>(sz))) {
+            sq80::ingestZipBytes(set, u, static_cast<size_t>(sz));
+            continue;
+        }
+        sq80::ingestRomBlob(set, Sq80EmbeddedRomData::originalFilenames[i], u, static_cast<size_t>(sz));
+    }
+#else
+    juce::ignoreUnused(set);
+#endif
+}
+
+void OpenAMSQ80Processor::runRomAutoDiscovery() {
+    sq80::Sq80RomSet set;
+    juce::String msg;
+    tryLoadEmbeddedRom(set);
+    if (set.isComplete()) {
+        commitRomSet(set, "(Embedded)", msg);
+        return;
+    }
+
+    juce::String saved;
+    {
+        std::lock_guard<std::mutex> lk(metaMutex_);
+        saved = savedRomPath_;
+    }
+    std::vector<juce::File> paths;
+    copyRomPathList(saved, paths);
+    juce::File firstHit;
+    for (const auto& candidate : paths) {
+        if (!candidate.exists())
+            continue;
+        if (tryLoadSingleRomBlob(set, candidate) && firstHit == juce::File())
+            firstHit = candidate;
+        if (set.isComplete()) {
+            commitRomSet(set, firstHit.getFullPathName(), msg);
+            return;
+        }
+    }
+}
+
+bool OpenAMSQ80Processor::commitRomSet(const sq80::Sq80RomSet& set, const juce::String& label, juce::String& outMsg) {
+    if (!set.isComplete()) {
+        outMsg = "Incomplete SQ-80 ROM set (need OS low/high + 2202/2203/2204/2205 or voice rom 020).";
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        board_->loadRomSet(set);
+        board_->bootUntilReady(5000);
+        board_->setSysexEnabled(true);
+        board_->readEditBuffer(rtLastEditBuf_.data());
+        hwEngine_.prepare(sampleRate_);
+        if (!cartARaw_.empty())
+            board_->setCartridge(cartARaw_);
+    }
+    romLoaded_.store(true, std::memory_order_release);
+
+    {
+        std::lock_guard<std::mutex> lk(metaMutex_);
+        savedRomPath_ = label;
+        romVersionStr_ = set.firmwareRevision.empty() ? juce::String("SQ-80 OS") : juce::String(set.firmwareRevision);
+        romCrcStr_ = juce::String(sq80::formatHex32(set.osLowInfo.crc32)) + " / " + juce::String(sq80::formatHex32(set.osHighInfo.crc32));
+        romShaStr_ = juce::String(set.osLowInfo.sha256).substring(0, 16) + "...";
+        romWarningStr_ = juce::String(set.warning);
+    }
+
+    outMsg = "Loaded " + juce::String(set.firmwareRevision.empty() ? "SQ-80 OS" : set.firmwareRevision);
+    if (!set.warning.empty())
+        outMsg += " (Warning: " + juce::String(set.warning) + ")";
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        publishSnapshot(true);
+    }
+    return true;
+}
+
+bool OpenAMSQ80Processor::loadRomFileOrDir(const juce::File& file, juce::String& outMessage) {
+    if (!file.exists()) {
+        outMessage = "Selected ROM path does not exist.";
+        return false;
+    }
+    sq80::Sq80RomSet set;
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        if (board_->romLoaded())
+            set = board_->romSet();
+    }
+    tryLoadSingleRomBlob(set, file);
+    if (!set.isComplete() && file.existsAsFile())
+        tryLoadSingleRomBlob(set, file.getParentDirectory());
+    if (!set.isComplete()) {
+        outMessage = "Need OS low/high plus wave chips 2202, 2203, 2204, 2205 (or a combined zip).";
+        return false;
+    }
+    const bool ok = commitRomSet(set, file.getFullPathName(), outMessage);
+    if (ok && lastSession_ != nullptr)
+        lastSession_->markDirty();
+    return ok;
+}
+
+bool OpenAMSQ80Processor::importSysexFile(const juce::File& file, juce::String& outMessage, const juce::String& targetCartSlot) {
+    if (!file.existsAsFile()) {
+        outMessage = "File not found.";
+        return false;
+    }
+    juce::MemoryBlock mb;
+    if (!file.loadFileAsData(mb) || mb.getSize() == 0u) {
+        outMessage = "Could not read file.";
+        return false;
+    }
+    const auto* data = static_cast<const uint8_t*>(mb.getData());
+    const size_t sz = mb.getSize();
+    auto patches = sq80::extractPatchesFromSysexBuffer(data, sz);
+
+    // Also allow loading raw 8 KB+ EEPROM cartridge images (40 x 102 B patches).
+    if (patches.empty() && sz >= sq80::kBankRawSize && (sz == 8192u || sz == 16384u || sz == 32768u)) {
+        for (size_t i = 0u; i + sq80::kPatchSize <= std::min<size_t>(sz, sq80::kBankRawSize * 2u); i += sq80::kPatchSize) {
+            sq80::RawPatch rp{};
+            std::memcpy(rp.data(), data + i, sq80::kPatchSize);
+            patches.push_back(rp);
+        }
+    }
+    if (patches.empty()) {
+        outMessage = "No valid SQ-80 / ESQ-1 SysEx patches found.";
+        return false;
+    }
+
+    const bool isCartA = (targetCartSlot == "cart_a");
+    const bool isCartB = (targetCartSlot == "cart_b");
+    const juce::String bankId = isCartA ? "sq80_cart_a" : (isCartB ? "sq80_cart_b" : ("user_" + file.getFileNameWithoutExtension()));
+    const juce::String bankName = isCartA ? ("CART A: " + file.getFileNameWithoutExtension())
+                                          : (isCartB ? ("CART B: " + file.getFileNameWithoutExtension())
+                                                     : file.getFileNameWithoutExtension());
+
+    if (auto* existing = findBankMut(bankId)) {
+        existing->name = bankName;
+        existing->patches = patches;
+    }
+    if (findBankMut(bankId) == nullptr) {
+        StoredBank sb;
+        sb.id = bankId;
+        sb.name = bankName;
+        sb.kind = (isCartA || isCartB) ? suite::BankKind::Cartridge : suite::BankKind::User;
+        sb.patches = patches;
+        banks_.push_back(std::move(sb));
+    }
+    if (isCartA) {
+        cartARaw_.assign(data, data + sz);
+        cartALoaded_.store(true, std::memory_order_release);
+        patchManager_.setCartridgePath("cart_a", file.getFullPathName());
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        if (board_->romLoaded())
+            board_->setCartridge(cartARaw_);
+    }
+    if (isCartB) {
+        cartBRaw_.assign(data, data + sz);
+        cartBLoaded_.store(true, std::memory_order_release);
+        patchManager_.setCartridgePath("cart_b", file.getFullPathName());
+    }
+    rebuildPatchManager();
+    selectBankPatch(bankId, 0);
+    outMessage = "Imported " + juce::String(static_cast<int>(patches.size())) + " patch(es) from " + file.getFileName();
+    return true;
+}
+
+bool OpenAMSQ80Processor::exportCurrentPatchSysex(const juce::File& file) const {
+    const auto raw = packCurrentApvtsRaw();
+    const auto syx = sq80::encodeSingleSysex(raw.data(), 0u);
+    return file.replaceWithData(syx.data(), syx.size());
+}
+
+bool OpenAMSQ80Processor::exportCurrentBankSysex(const juce::File& file) const {
+    std::array<uint8_t, sq80::kBankRawSize> raw{};
+    const auto* bank = findBank(currentBankId_);
+    for (size_t i = 0u; i < sq80::kBankPatchCount; ++i) {
+        const auto& src = (bank != nullptr && i < bank->patches.size()) ? bank->patches[i] : currentRawPatch_;
+        std::memcpy(raw.data() + i * sq80::kPatchSize, src.data(), sq80::kPatchSize);
+    }
+    const auto syx = sq80::encodeBankSysex(raw.data(), 0u);
+    return file.replaceWithData(syx.data(), syx.size());
+}
+
+bool OpenAMSQ80Processor::backupOsRam(const juce::File& file) const {
+    auto& mtx = const_cast<std::mutex&>(boardMutex_);
+    std::lock_guard<std::mutex> lk(mtx);
+    return file.replaceWithData(board_->osRam().data(), board_->osRam().size());
+}
+
+bool OpenAMSQ80Processor::restoreOsRam(const juce::File& file) {
+    juce::MemoryBlock mb;
+    if (!file.loadFileAsData(mb) || mb.getSize() != sq80::Sq80Board::kOsRamSize)
+        return false;
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        std::memcpy(board_->osRam().data(), mb.getData(), sq80::Sq80Board::kOsRamSize);
+        if (board_->romLoaded()) {
+            board_->reset(true);
+            board_->bootUntilReady(5000);
+            board_->setSysexEnabled(true);
+        }
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+    return true;
+}
+
+void OpenAMSQ80Processor::selectBankPatch(const juce::String& bankId, int slotIdx) {
+    const auto* bank = findBank(bankId);
+    if (bank == nullptr || bank->patches.empty())
+        return;
+    const int clamped = std::clamp(slotIdx, 0, static_cast<int>(bank->patches.size()) - 1);
+    currentBankId_ = bank->id;
+    currentPatchIdx_ = clamped;
+    currentRawPatch_ = bank->patches[static_cast<size_t>(clamped)];
+    patchManager_.recordRecent(bank->id + "::" + juce::String(clamped));
+
+    // Preserve parameter-locked values across patch changes.
+    auto unpacked = sq80::unpackPatch(currentRawPatch_.data());
+    for (size_t i = 0u; i < specs_.size(); ++i) {
+        if (!midiCc_.isLocked(specs_[i].id))
+            continue;
+        specs_[i].set(unpacked, static_cast<int>(std::lround(rawParams_[i]->load())));
+    }
+    currentRawPatch_ = sq80::packPatch(unpacked);
+
+    syncApvtsFromPatch(unpacked);
+    if (bank->id == "sq80_factory" && romLoaded_.load(std::memory_order_acquire)) {
+        UiCmd cmd;
+        cmd.type = UiCmd::Type::SelectProgram;
+        cmd.a = static_cast<uint8_t>(clamped);
+        cmd.raw = currentRawPatch_;
+        uiQueue_.push(cmd);
+    }
+    if (bank->id != "sq80_factory" || !romLoaded_.load(std::memory_order_acquire))
+        queuePatchToAudio(unpacked, false);
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        rtCurrentSlot_ = clamped % 40;
+        rtLastEditBuf_ = currentRawPatch_;
+        standalone_.setPatch(unpacked);
+        refreshFallbackVfdLocked();
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+    if (lastSession_ != nullptr)
+        lastSession_->markDirty();
+}
+
+void OpenAMSQ80Processor::stepPatch(int delta) {
+    const auto* bank = findBank(currentBankId_);
+    if (bank == nullptr || bank->patches.empty())
+        return;
+    const int n = static_cast<int>(bank->patches.size());
+    const int next = ((currentPatchIdx_ + delta) % n + n) % n;
+    selectBankPatch(currentBankId_, next);
+}
+
+void OpenAMSQ80Processor::loadInitPatch() {
+    pushUndoSnapshot("init");
+    const auto p = sq80::makeInitPatch();
+    currentRawPatch_ = sq80::packPatch(p);
+    syncApvtsFromPatch(p);
+    queuePatchToAudio(p, false);
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        rtLastEditBuf_ = currentRawPatch_;
+        standalone_.setPatch(p);
+        refreshFallbackVfdLocked();
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+}
+
+void OpenAMSQ80Processor::loadMutatedPatch(float amount01) {
+    pushUndoSnapshot("mutate");
+    auto p = sq80::unpackPatch(currentRawPatch_.data());
+    std::mt19937 rng(static_cast<uint32_t>(juce::Time::getMillisecondCounter()));
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    const float amt = std::clamp(amount01, 0.0f, 1.0f) * 0.35f;
+    for (const auto& s : specs_) {
+        if (midiCc_.isLocked(s.id) || s.kind == sq80_params::Kind::Bool)
+            continue;
+        const int cur = s.get(p);
+        const int span = s.maxVal - s.minVal;
+        const int next = std::clamp(cur + static_cast<int>(std::lround(dist(rng) * amt * float(span))), s.minVal, s.maxVal);
+        s.set(p, next);
+    }
+    currentRawPatch_ = sq80::packPatch(p);
+    syncApvtsFromPatch(p);
+    queuePatchToAudio(p, false);
+}
+
+void OpenAMSQ80Processor::revertCurrentPatch() {
+    selectBankPatch(currentBankId_, currentPatchIdx_);
+}
+
+void OpenAMSQ80Processor::parameterChanged(const juce::String& paramID, float newValue) {
+    if (suppressParamListener_.load(std::memory_order_acquire))
+        return;
+    if (paramID == "data_slider") {
+        pendingDataSlider_.store(static_cast<int>(std::lround(newValue)), std::memory_order_release);
+        return;
+    }
+    if (paramID == "master_vol")
+        return;
+    apvtsDirty_.store(true, std::memory_order_release);
+}
+
+void OpenAMSQ80Processor::syncApvtsFromPatch(const sq80::Sq80Patch& p) {
+    suppressParamListener_.store(true, std::memory_order_release);
+    for (const auto& s : specs_) {
+        if (auto* rp = apvts_.getParameter(s.id)) {
+            const float norm = rp->convertTo0to1(static_cast<float>(s.get(p)));
+            if (std::abs(rp->getValue() - norm) > 1e-5f)
+                rp->setValueNotifyingHost(norm);
+        }
+    }
+    suppressParamListener_.store(false, std::memory_order_release);
+}
+
+void OpenAMSQ80Processor::queuePatchToAudio(const sq80::Sq80Patch& p, bool pushUndo) {
+    if (pushUndo)
+        pushUndoSnapshot("edit");
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::ApplyPatch;
+    cmd.raw = sq80::packPatch(p);
+    currentRawPatch_ = cmd.raw;
+    uiQueue_.push(cmd);
+}
+
+bool OpenAMSQ80Processor::consumeBoardPatchChanged(sq80::Sq80Patch& outPatch) noexcept {
+    if (!boardPatchDirty_.exchange(false, std::memory_order_acq_rel))
+        return false;
+    outPatch = sq80::unpackPatch(rtBoardPatchCopy_.data());
+    currentRawPatch_ = rtBoardPatchCopy_;
+    return true;
+}
+
+void OpenAMSQ80Processor::sendUiButton(sq80::Sq80Button btn, bool pressed) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::Button;
+    cmd.a = static_cast<uint8_t>(btn);
+    cmd.b = pressed ? 1u : 0u;
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiNoteOn(int midiNote, int velocity) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::NoteOn;
+    cmd.a = static_cast<uint8_t>(std::clamp(midiNote, 0, 127));
+    cmd.b = static_cast<uint8_t>(std::clamp(velocity, 1, 127));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiNoteOff(int midiNote) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::NoteOff;
+    cmd.a = static_cast<uint8_t>(std::clamp(midiNote, 0, 127));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiPolyAftertouch(int midiNote, int pressure) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::PolyAt;
+    cmd.a = static_cast<uint8_t>(std::clamp(midiNote, 0, 127));
+    cmd.b = static_cast<uint8_t>(std::clamp(pressure, 0, 127));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiPitchBend(int value14) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::PitchBend;
+    cmd.v16 = static_cast<int16_t>(std::clamp(value14, 0, 16383));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiModWheel(int value7) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::ModWheel;
+    cmd.a = static_cast<uint8_t>(std::clamp(value7, 0, 127));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiDataSlider(int value7) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::DataSlider;
+    cmd.a = static_cast<uint8_t>(std::clamp(value7, 0, 127));
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::sendUiSustain(bool down) noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::Sustain;
+    cmd.a = down ? 1u : 0u;
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::triggerPanic() noexcept {
+    UiCmd cmd;
+    cmd.type = UiCmd::Type::Panic;
+    uiQueue_.push(cmd);
+}
+
+void OpenAMSQ80Processor::updateHeldMask(int note, bool down) noexcept {
+    if (note < 0 || note > 127)
+        return;
+    if (note < 64) {
+        const uint64_t bit = 1ull << note;
+        rtHeldLo_ = down ? (rtHeldLo_ | bit) : (rtHeldLo_ & ~bit);
+        return;
+    }
+    const uint64_t bit = 1ull << (note - 64);
+    rtHeldHi_ = down ? (rtHeldHi_ | bit) : (rtHeldHi_ & ~bit);
+}
+
+void OpenAMSQ80Processor::prepareToPlay(double sampleRate, int) {
+    sampleRate_ = std::max(sampleRate, 8000.0);
+    std::lock_guard<std::mutex> lk(boardMutex_);
+    hwEngine_.prepare(sampleRate_);
+    standalone_.prepare(sampleRate_);
+    postFx_.prepare(sampleRate_);
+    limiter_.prepare(sampleRate_);
+    midiOutFramer_.reset();
+}
+
+void OpenAMSQ80Processor::releaseResources() {}
+
+bool OpenAMSQ80Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void OpenAMSQ80Processor::handleNrpnRt(int cc, int val, bool romReady) noexcept {
+    if (cc == 99) { rtNrpnMsb_ = val; return; }
+    if (cc == 98) { rtNrpnLsb_ = val; return; }
+    const bool isData = (cc == 6);
+    const bool isInc = (cc == 96);
+    const bool isDec = (cc == 97);
+    if (!isData && !isInc && !isDec)
+        return;
+    if (rtNrpnMsb_ >= 127 || rtNrpnLsb_ >= 127)
+        return;
+    const int step = std::max(1, val);
+    if (isData)
+        rtNrpnVal_ = std::clamp(val, 0, 127);
+    if (isInc)
+        rtNrpnVal_ = std::clamp(rtNrpnVal_ + step, 0, 127);
+    if (isDec)
+        rtNrpnVal_ = std::clamp(rtNrpnVal_ - step, 0, 127);
+    const uint16_t nrpn = static_cast<uint16_t>((rtNrpnMsb_ << 7) | rtNrpnLsb_);
+    auto p = sq80::unpackPatch(rtLastEditBuf_.data());
+    if (!sq80::applyNrpnToPatch(p, nrpn, static_cast<uint8_t>(rtNrpnVal_)))
+        return;
+    rtLastEditBuf_ = sq80::packPatch(p);
+    standalone_.setPatch(p);
+    if (romReady) {
+        board_->writeEditBuffer(rtLastEditBuf_.data());
+        std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                    + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
+                    rtLastEditBuf_.data(), sq80::kPatchSize);
+    }
+    if (!boardPatchDirty_.load(std::memory_order_acquire)) {
+        rtBoardPatchCopy_ = rtLastEditBuf_;
+        boardPatchDirty_.store(true, std::memory_order_release);
+    }
+}
+
+void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
+    UiCmd cmd;
+    while (uiQueue_.pop(cmd)) {
+        switch (cmd.type) {
+            case UiCmd::Type::Button:
+                if (romReady)
+                    board_->sendButton(cmd.a, cmd.b != 0u);
+                break;
+            case UiCmd::Type::NoteOn:
+                updateHeldMask(cmd.a, true);
+                standalone_.noteOn(cmd.a, cmd.b);
+                if (romReady) {
+                    if (cmd.a >= 36u && cmd.a <= 96u)
+                        board_->sendKey(static_cast<uint8_t>(cmd.a - 36u), cmd.b, true);
+                    if (cmd.a < 36u || cmd.a > 96u) {
+                        board_->sendMidiByte(0x90u);
+                        board_->sendMidiByte(cmd.a);
+                        board_->sendMidiByte(cmd.b);
+                    }
+                }
+                break;
+            case UiCmd::Type::NoteOff:
+                updateHeldMask(cmd.a, false);
+                standalone_.noteOff(cmd.a);
+                if (romReady) {
+                    if (cmd.a >= 36u && cmd.a <= 96u)
+                        board_->sendKey(static_cast<uint8_t>(cmd.a - 36u), 64u, false);
+                    if (cmd.a < 36u || cmd.a > 96u) {
+                        board_->sendMidiByte(0x80u);
+                        board_->sendMidiByte(cmd.a);
+                        board_->sendMidiByte(0u);
+                    }
+                }
+                break;
+            case UiCmd::Type::PolyAt:
+                standalone_.polyAftertouch(cmd.a, cmd.b);
+                if (romReady) {
+                    if (cmd.a >= 36u && cmd.a <= 96u)
+                        board_->sendPolyAftertouch(static_cast<uint8_t>(cmd.a - 36u), cmd.b);
+                    if (cmd.a < 36u || cmd.a > 96u) {
+                        board_->sendMidiByte(0xA0u);
+                        board_->sendMidiByte(cmd.a);
+                        board_->sendMidiByte(cmd.b);
+                    }
+                }
+                break;
+            case UiCmd::Type::PitchBend:
+                rtPitchBend14_ = cmd.v16;
+                standalone_.setPitchBend(static_cast<float>(cmd.v16 - 8192) / 8192.0f);
+                if (romReady)
+                    board_->setPitchWheel(static_cast<uint8_t>((cmd.v16 >> 6) & 0xFF));
+                break;
+            case UiCmd::Type::ModWheel:
+                rtModWheel7_ = cmd.a;
+                standalone_.setModWheel(static_cast<float>(cmd.a) / 127.0f);
+                if (romReady)
+                    board_->setModWheel(static_cast<uint8_t>(cmd.a << 1));
+                break;
+            case UiCmd::Type::DataSlider:
+                rtDataSlider7_ = cmd.a;
+                if (romReady)
+                    board_->setDataSlider(static_cast<uint8_t>(cmd.a << 1));
+                break;
+            case UiCmd::Type::Sustain:
+                standalone_.setSustain(cmd.a != 0u);
+                if (romReady)
+                    board_->sendSustain(cmd.a != 0u);
+                break;
+            case UiCmd::Type::Panic:
+                rtHeldLo_ = 0u;
+                rtHeldHi_ = 0u;
+                standalone_.allSoundOff();
+                if (romReady) {
+                    for (int ch = 0; ch < 16; ++ch) {
+                        board_->sendMidiByte(static_cast<uint8_t>(0xB0 | ch));
+                        board_->sendMidiByte(120u);
+                        board_->sendMidiByte(0u);
+                    }
+                }
+                break;
+            case UiCmd::Type::SelectProgram:
+                rtCurrentSlot_ = cmd.a % 40;
+                rtLastEditBuf_ = cmd.raw;
+                standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
+                if (romReady) {
+                    board_->sendMidiByte(0xC0u);
+                    board_->sendMidiByte(static_cast<uint8_t>(rtCurrentSlot_));
+                    board_->writeEditBuffer(cmd.raw.data());
+                }
+                break;
+            case UiCmd::Type::ApplyPatch:
+                rtLastEditBuf_ = cmd.raw;
+                standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
+                if (romReady) {
+                    board_->writeEditBuffer(cmd.raw.data());
+                    std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                                + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
+                                cmd.raw.data(), sq80::kPatchSize);
+                }
+                break;
+        }
+    }
+}
+
+void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bool romReady) noexcept {
+    const auto& rt = rtSettingsBuf_.read();
+    for (const auto meta : midi) {
+        const auto msg = meta.getMessage();
+        const int ch = msg.getChannel();
+        if (rt.midiChannelFilter > 0 && ch > 0 && ch != rt.midiChannelFilter)
+            continue;
+        rtMidiActivityHold_ = 6;
+
+        if (msg.isSysEx()) {
+            const uint8_t* raw = msg.getRawData();
+            const int len = msg.getRawDataSize();
+            if (romReady) {
+                for (int i = 0; i < len; ++i)
+                    board_->sendMidiByte(raw[i]);
+            }
+            continue;
+        }
+        if (msg.isMidiClock() || msg.isMidiStart() || msg.isMidiStop() || msg.isMidiContinue()) {
+            if (rt.midiClockForward && romReady)
+                board_->sendMidiByte(msg.getRawData()[0]);
+            continue;
+        }
+        if (msg.isNoteOn()) {
+            const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
+                                                   static_cast<suite::ScaleLockType>(rt.scaleLockType));
+            const int vel = suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve);
+            updateHeldMask(note, true);
+            standalone_.noteOn(note, vel);
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0x90 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(note));
+                board_->sendMidiByte(static_cast<uint8_t>(vel));
+            }
+            continue;
+        }
+        if (msg.isNoteOff()) {
+            const int note = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
+                                                   static_cast<suite::ScaleLockType>(rt.scaleLockType));
+            updateHeldMask(note, false);
+            standalone_.noteOff(note);
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0x80 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(note));
+                board_->sendMidiByte(static_cast<uint8_t>(msg.getVelocity()));
+            }
+            continue;
+        }
+        if (msg.isAftertouch()) {
+            const int note = msg.getNoteNumber();
+            const int p = suite::shapeVelocity127(msg.getAfterTouchValue(), rt.aftertouchCurve);
+            standalone_.polyAftertouch(note, p);
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0xA0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(note));
+                board_->sendMidiByte(static_cast<uint8_t>(p));
+            }
+            continue;
+        }
+        if (msg.isChannelPressure()) {
+            const int p = suite::shapeVelocity127(msg.getChannelPressureValue(), rt.aftertouchCurve);
+            standalone_.setChannelAftertouch(static_cast<float>(p) / 127.0f);
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0xD0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(p));
+            }
+            continue;
+        }
+        if (msg.isPitchWheel()) {
+            rtPitchBend14_ = msg.getPitchWheelValue();
+            standalone_.setPitchBend(static_cast<float>(rtPitchBend14_ - 8192) / 8192.0f);
+            if (romReady) {
+                board_->setPitchWheel(static_cast<uint8_t>((rtPitchBend14_ >> 6) & 0xFF));
+                board_->sendMidiByte(static_cast<uint8_t>(0xE0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(rtPitchBend14_ & 0x7F));
+                board_->sendMidiByte(static_cast<uint8_t>((rtPitchBend14_ >> 7) & 0x7F));
+            }
+            continue;
+        }
+        if (msg.isProgramChange()) {
+            if (rt.ignoreProgramChange)
+                continue;
+            const int prog = msg.getProgramChangeNumber() % 40;
+            rtCurrentSlot_ = prog;
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0xC0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(prog));
+            }
+            continue;
+        }
+        if (msg.isController()) {
+            const int cc = msg.getControllerNumber();
+            const int val = msg.getControllerValue();
+            if (midiCc_.applyCc(cc, val))
+                apvtsDirty_.store(true, std::memory_order_release);
+            if (cc == 1) {
+                rtModWheel7_ = val;
+                standalone_.setModWheel(static_cast<float>(val) / 127.0f);
+                if (romReady)
+                    board_->setModWheel(static_cast<uint8_t>(val << 1));
+            }
+            if (cc == 4) {
+                if (romReady)
+                    board_->setPedal(static_cast<uint8_t>(val << 1));
+            }
+            if (cc == 64) {
+                const bool down = rt.sustainInverted ? (val < 64) : (val >= 64);
+                standalone_.setSustain(down);
+                if (romReady)
+                    board_->sendSustain(down);
+            }
+            if (cc == 121) {
+                rtModWheel7_ = 0;
+                rtPitchBend14_ = 8192;
+                standalone_.setModWheel(0.0f);
+                standalone_.setPitchBend(0.0f);
+                if (romReady) {
+                    board_->setModWheel(0u);
+                    board_->setPitchWheel(0x80u);
+                }
+            }
+            if (cc == 120 || cc == 123) {
+                rtHeldLo_ = 0u;
+                rtHeldHi_ = 0u;
+                standalone_.allNotesOff();
+            }
+            handleNrpnRt(cc, val, romReady);
+            if (romReady) {
+                board_->sendMidiByte(static_cast<uint8_t>(0xB0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                board_->sendMidiByte(static_cast<uint8_t>(cc));
+                board_->sendMidiByte(static_cast<uint8_t>(val));
+            }
+        }
+    }
+}
+
+void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    if (buffer.getNumChannels() < 2 || numSamples <= 0) {
+        buffer.clear();
+        midiMessages.clear();
+        return;
+    }
+
+    std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        buffer.clear();
+        midiMessages.clear();
+        return;
+    }
+
+    const bool romReady = romLoaded_.load(std::memory_order_acquire) && board_->romLoaded();
+    const auto& rt = rtSettingsBuf_.read();
+    hwEngine_.setAuthenticDac(rt.authenticDac);
+    hwEngine_.setTurboMidi(rt.turboMidi);
+
+    const float vol = (masterVolRaw_ != nullptr) ? masterVolRaw_->load(std::memory_order_relaxed) : 0.80f;
+    const float linGain = vol * vol * 1.45f;
+    hwEngine_.setMasterGain(linGain);
+    standalone_.setMasterGain(linGain);
+
+    const int ds = pendingDataSlider_.exchange(-1, std::memory_order_acq_rel);
+    if (ds >= 0) {
+        rtDataSlider7_ = std::clamp(ds, 0, 127);
+        if (romReady)
+            board_->setDataSlider(static_cast<uint8_t>(rtDataSlider7_ << 1));
+    }
+
+    drainUiCommandsRt(romReady);
+    processIncomingMidiRt(midiMessages, romReady);
+    midiMessages.clear();
+
+    if (apvtsDirty_.exchange(false, std::memory_order_acq_rel)) {
+        auto p = sq80::unpackPatch(rtLastEditBuf_.data());
+        for (size_t i = 0u; i < specs_.size(); ++i)
+            specs_[i].set(p, static_cast<int>(std::lround(midiCc_.valueFor(rawParams_[i]))));
+        rtLastEditBuf_ = sq80::packPatch(p);
+        standalone_.setPatch(p);
+        if (romReady) {
+            board_->writeEditBuffer(rtLastEditBuf_.data());
+            std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                        + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
+                        rtLastEditBuf_.data(), sq80::kPatchSize);
+        }
+    }
+
+    float* outL = buffer.getWritePointer(0);
+    float* outR = buffer.getWritePointer(1);
+    if (romReady)
+        hwEngine_.renderBlock(*board_, outL, outR, numSamples);
+    if (!romReady)
+        standalone_.renderBlock(outL, outR, numSamples);
+
+    if (rt.postFx.enabled) {
+        double bpm = 120.0;
+        if (auto* ph = getPlayHead()) {
+            if (auto pos = ph->getPosition())
+                bpm = pos->getBpm().orFallback(120.0);
+        }
+        postFx_.process(outL, outR, numSamples, rt.postFx, bpm);
+    }
+
+    limiter_.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    limiter_.setMasterVolumeDb(rt.masterVolumeDb);
+    limiter_.setCeilingDb(rt.limiterCeilingDb);
+    limiter_.process(outL, outR, numSamples);
+
+    if (romReady) {
+        uint8_t b = 0u;
+        while (board_->popMidiOut(b)) {
+            midiOutFramer_.pushByte(b, 0, [&midiMessages](const uint8_t* d, int n, int pos) {
+                midiMessages.addEvent(d, n, pos);
+            });
+        }
+        sq80::RawPatch curEdit{};
+        board_->readEditBuffer(curEdit.data());
+        if (curEdit != rtLastEditBuf_) {
+            rtLastEditBuf_ = curEdit;
+            standalone_.setPatch(sq80::unpackPatch(curEdit.data()));
+            if (!boardPatchDirty_.load(std::memory_order_acquire)) {
+                rtBoardPatchCopy_ = curEdit;
+                boardPatchDirty_.store(true, std::memory_order_release);
+            }
+        }
+    }
+
+    if (rtMidiActivityHold_ > 0)
+        --rtMidiActivityHold_;
+    publishSnapshot(romReady);
+}
+
+void OpenAMSQ80Processor::fillWavePreviews(UiSnapshot& snap, const sq80::Sq80Patch& p, bool romReady) const noexcept {
+    for (size_t oi = 0u; oi < 3u; ++oi) {
+        const int wi = std::clamp<int>(p.osc[oi].wave, 0, sq80::kNumWaves - 1);
+        standalone_.copyWavePreview(wi, snap.oscWavePreview[oi].data());
+        if (!romReady)
+            continue;
+        // Sample the actual wave-ROM entry for mid-octave (column 4) via b1:$7000 / $74B0.
+        const auto& low = board_->romSet().osLow;
+        const auto& wrom = board_->romSet().waveRom;
+        const uint8_t descIdx = low[0x1000u + static_cast<size_t>(wi) * 16u + 4u];
+        const size_t dOff = 0x14B0u + static_cast<size_t>(descIdx) * 4u;
+        if (dOff + 2u >= low.size())
+            continue;
+        const uint8_t ptr = low[dOff];
+        const uint8_t wr = low[dOff + 1u];
+        const uint32_t bank = ((wr >> 7) << 1) | ((wr >> 6) & 1u);
+        const uint32_t wts = (wr >> 3) & 7u;
+        const uint32_t tblLen = 256u << wts;
+        const uint32_t base = (bank << 16) | ((uint32_t(ptr) << 8) & ~(tblLen - 1u));
+        const uint32_t span = std::min<uint32_t>(tblLen, 1024u);
+        for (int i = 0; i < 128; ++i) {
+            const uint32_t off = (static_cast<uint32_t>(i) * span) / 128u;
+            const uint8_t raw = wrom[(base + off) & (sq80::Es5503Doc::kWaveRomSize - 1u)];
+            snap.oscWavePreview[oi][static_cast<size_t>(i)] = (raw == 0u) ? 0.0f : ((float(raw) - 128.0f) * (1.0f / 128.0f));
+        }
+    }
+}
+
+void OpenAMSQ80Processor::refreshFallbackVfdLocked() {
+    rtFallbackChars_.fill(' ');
+    rtFallbackUnder_.fill(false);
+    const auto* bank = findBank(currentBankId_);
+    const int page = currentPatchIdx_ / 10;
+    const char* pfx = "INT";
+    if (currentBankId_ == "sq80_cart_a")
+        pfx = "CA ";
+    if (currentBankId_ == "sq80_cart_b")
+        pfx = "CB ";
+    char hdr[6];
+    std::snprintf(hdr, sizeof(hdr), " %s%d", pfx, page + 1);
+    std::memcpy(rtFallbackChars_.data(), hdr, 5u);
+    static constexpr int kSlotPos[10] = {6, 13, 20, 27, 34, 46, 53, 60, 67, 74};
+    for (int i = 0; i < 10; ++i) {
+        const int pi = page * 10 + i;
+        if (bank == nullptr || pi >= static_cast<int>(bank->patches.size()))
+            continue;
+        for (int c = 0; c < 6; ++c) {
+            const uint8_t ch = bank->patches[static_cast<size_t>(pi)][static_cast<size_t>(c)];
+            rtFallbackChars_[static_cast<size_t>(kSlotPos[i] + c)] = (ch >= 0x20u && ch < 0x7Fu) ? static_cast<char>(ch) : ' ';
+            rtFallbackUnder_[static_cast<size_t>(kSlotPos[i] + c)] = (pi == currentPatchIdx_);
+        }
+    }
+    ++rtFallbackRev_;
+}
+
+void OpenAMSQ80Processor::syncFallbackVfd(UiSnapshot& snap) const noexcept {
+    snap.vfdChars = rtFallbackChars_;
+    snap.vfdUnderline = rtFallbackUnder_;
+    snap.vfdCursorVisible = false;
+    snap.vfdCursorBlink = false;
+    snap.vfdRevision = rtFallbackRev_;
+}
+
+void OpenAMSQ80Processor::publishSnapshot(bool romReady) noexcept {
+    auto& s = snapshotBuf_.writeSlot();
+    s.romLoaded = romReady;
+    s.authenticDac = hwEngine_.authenticDac();
+    s.deckExpanded = deckExpanded_.load(std::memory_order_relaxed);
+    s.keybedVisible = keybedVisible_.load(std::memory_order_relaxed);
+    s.cartALoaded = cartALoaded_.load(std::memory_order_relaxed);
+    s.cartBLoaded = cartBLoaded_.load(std::memory_order_relaxed);
+    s.midiActivity = (rtMidiActivityHold_ > 0);
+    s.heldNotesLo = rtHeldLo_;
+    s.heldNotesHi = rtHeldHi_;
+    s.pitchBend14 = rtPitchBend14_;
+    s.modWheel7 = rtModWheel7_;
+    s.dataSlider7 = rtDataSlider7_;
+    s.masterVol01 = (masterVolRaw_ != nullptr) ? masterVolRaw_->load(std::memory_order_relaxed) : 0.80f;
+    s.currentPatchIdx = rtCurrentSlot_;
+
+    if (romReady) {
+        s.vfdChars = board_->kpc().chars();
+        s.vfdUnderline = board_->kpc().underline();
+        s.vfdCursorPos = board_->kpc().cursorPos();
+        s.vfdCursorVisible = board_->kpc().cursorVisible();
+        s.vfdCursorBlink = board_->kpc().cursorBlink();
+        s.vfdRevision = board_->kpc().revision();
+        s.voiceLevels = hwEngine_.voiceLevels();
+        s.peakL = hwEngine_.peakL();
+        s.peakR = hwEngine_.peakR();
+        hwEngine_.copyScope(s.scope.data());
+    }
+    if (!romReady) {
+        s.voiceLevels = standalone_.voiceLevels();
+        s.peakL = standalone_.peakL();
+        s.peakR = standalone_.peakR();
+        standalone_.copyScope(s.scope.data());
+        syncFallbackVfd(s);
+    }
+
+    const sq80::RawPatch& activeRaw = rtLastEditBuf_;
+    s.patch = sq80::unpackPatch(activeRaw.data());
+    std::memcpy(s.patchName, s.patch.name, 7u);
+    fillWavePreviews(s, s.patch, romReady);
+    if (romReady)
+        copyCString(s.romVersion, sizeof(s.romVersion),
+                    board_->romSet().firmwareRevision.empty() ? "SQ-80 OS" : board_->romSet().firmwareRevision);
+    if (!romReady)
+        copyCString(s.romVersion, sizeof(s.romVersion), "NO ROM - SYNTH MODE");
+    snapshotBuf_.publish();
+}
+
+void OpenAMSQ80Processor::setShowcaseState(const sq80::Sq80Patch& p, uint64_t heldLo, uint64_t heldHi,
+                                           int bend14, int mod7, bool freezeScope) {
+    std::lock_guard<std::mutex> lk(boardMutex_);
+    const bool romReady = romLoaded_.load(std::memory_order_acquire);
+    auto& s = snapshotBuf_.writeSlot();
+    s = snapshotBuf_.read();
+    s.patch = p;
+    s.heldNotesLo = heldLo;
+    s.heldNotesHi = heldHi;
+    s.pitchBend14 = bend14;
+    s.modWheel7 = mod7;
+    s.deckExpanded = deckExpanded_.load(std::memory_order_relaxed);
+    s.keybedVisible = keybedVisible_.load(std::memory_order_relaxed);
+    s.midiActivity = (heldLo != 0u || heldHi != 0u);
+    for (int v = 0; v < 8; ++v)
+        s.voiceLevels[static_cast<size_t>(v)] = (v < 4 && (heldLo != 0u || heldHi != 0u)) ? (0.85f - 0.14f * float(v)) : 0.0f;
+    s.peakL = (heldLo != 0u || heldHi != 0u) ? 0.72f : 0.0f;
+    s.peakR = (heldLo != 0u || heldHi != 0u) ? 0.66f : 0.0f;
+    if (freezeScope) {
+        for (int i = 0; i < 256; ++i) {
+            const float t = static_cast<float>(i) / 256.0f * 6.2831853f * 3.0f;
+            s.scope[static_cast<size_t>(i)] = (heldLo != 0u || heldHi != 0u)
+                ? (0.58f * std::sin(t) + 0.24f * std::sin(t * 2.0f + 0.5f) + 0.12f * std::sin(t * 3.0f))
+                : 0.0f;
+        }
+    }
+    fillWavePreviews(s, p, romReady);
+    snapshotBuf_.publish();
+}
+
+void OpenAMSQ80Processor::setDeckExpanded(bool expanded) noexcept {
+    deckExpanded_.store(expanded, std::memory_order_release);
+}
+
+void OpenAMSQ80Processor::setKeybedVisible(bool visible) noexcept {
+    keybedVisible_.store(visible, std::memory_order_release);
+    settings_.keyboardVisible = visible;
+}
+
+void OpenAMSQ80Processor::pushRtSettings() noexcept {
+    rtSettingsBuf_.publish(settings_.rt);
+}
+
+void OpenAMSQ80Processor::applyExtendedSettings(const suite::ExtendedSettings& s) {
+    settings_ = s;
+    settings_.useClassicBender = false;
+    pushRtSettings();
+    if (lastSession_ != nullptr)
+        lastSession_->markDirty();
+}
+
+void OpenAMSQ80Processor::saveDefaultSettings() {
+    settings_.saveDefaults("OpenAM-SQ80", settingsFile());
+}
+
+sq80::RawPatch OpenAMSQ80Processor::packCurrentApvtsRaw() const {
+    auto p = sq80::unpackPatch(currentRawPatch_.data());
+    for (size_t i = 0u; i < specs_.size(); ++i)
+        specs_[i].set(p, static_cast<int>(std::lround(rawParams_[i]->load(std::memory_order_relaxed))));
+    return sq80::packPatch(p);
+}
+
+juce::MemoryBlock OpenAMSQ80Processor::capturePatchBlock() const {
+    const auto raw = packCurrentApvtsRaw();
+    return juce::MemoryBlock(raw.data(), sq80::kPatchSize);
+}
+
+void OpenAMSQ80Processor::applyPatchBlock(const juce::MemoryBlock& mb) {
+    if (mb.getSize() != sq80::kPatchSize)
+        return;
+    std::memcpy(currentRawPatch_.data(), mb.getData(), sq80::kPatchSize);
+    const auto p = sq80::unpackPatch(currentRawPatch_.data());
+    syncApvtsFromPatch(p);
+    queuePatchToAudio(p, false);
+}
+
+void OpenAMSQ80Processor::selectAbSlot(int slot) {
+    abSlots_.selectSlot(slot, [this]() { return capturePatchBlock(); },
+                        [this](const juce::MemoryBlock& mb) { applyPatchBlock(mb); });
+}
+
+void OpenAMSQ80Processor::copyAbSlot() {
+    abSlots_.copyActiveToOther([this]() { return capturePatchBlock(); });
+}
+
+void OpenAMSQ80Processor::pushUndoSnapshot(const juce::String& tag) {
+    undo_.pushSnapshot(capturePatchBlock(), tag);
+}
+
+void OpenAMSQ80Processor::undoEdit() {
+    juce::MemoryBlock prev;
+    if (undo_.undo(prev))
+        applyPatchBlock(prev);
+}
+
+void OpenAMSQ80Processor::redoEdit() {
+    juce::MemoryBlock next;
+    if (undo_.redo(next))
+        applyPatchBlock(next);
+}
+
+int OpenAMSQ80Processor::getNumPrograms() {
+    const auto* b = findBank(currentBankId_);
+    return (b != nullptr && !b->patches.empty()) ? static_cast<int>(b->patches.size()) : 1;
+}
+
+int OpenAMSQ80Processor::getCurrentProgram() { return currentPatchIdx_; }
+void OpenAMSQ80Processor::setCurrentProgram(int index) { selectBankPatch(currentBankId_, index); }
+
+const juce::String OpenAMSQ80Processor::getProgramName(int index) {
+    const auto* b = findBank(currentBankId_);
+    if (b == nullptr || index < 0 || index >= static_cast<int>(b->patches.size()))
+        return "INIT";
+    return juce::String(sq80::patchName(b->patches[static_cast<size_t>(index)].data())).trim();
+}
+
+void OpenAMSQ80Processor::changeProgramName(int, const juce::String&) {}
+
+void OpenAMSQ80Processor::getStateInformation(juce::MemoryBlock& destData) {
+    auto state = apvts_.copyState();
+    midiCc_.writeState(state);
+    auto xml = state.createXml();
+    if (xml == nullptr)
+        return;
+
+    xml->setAttribute("currentBankId", currentBankId_);
+    xml->setAttribute("currentPatchIdx", currentPatchIdx_);
+    xml->setAttribute("deckExpanded", isDeckExpanded());
+    xml->setAttribute("keybedVisible", isKeybedVisible());
+    {
+        std::lock_guard<std::mutex> lk(metaMutex_);
+        xml->setAttribute("savedRomPath", savedRomPath_);
+    }
+
+    if (auto extXml = settings_.toXml())
+        xml->addChildElement(extXml.release());
+    if (auto abXml = abSlots_.toXml())
+        xml->addChildElement(abXml.release());
+
+    const auto packedRaw = packCurrentApvtsRaw();
+    juce::MemoryBlock rawMb(packedRaw.data(), sq80::kPatchSize);
+    xml->setAttribute("currentPatchB64", rawMb.toBase64Encoding());
+
+    if (!cartARaw_.empty()) {
+        juce::MemoryBlock mb(cartARaw_.data(), cartARaw_.size());
+        xml->setAttribute("cartAB64", mb.toBase64Encoding());
+    }
+    if (!cartBRaw_.empty()) {
+        juce::MemoryBlock mb(cartBRaw_.data(), cartBRaw_.size());
+        xml->setAttribute("cartBB64", mb.toBase64Encoding());
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        if (board_->romLoaded()) {
+            juce::MemoryBlock osMb(board_->osRam().data(), board_->osRam().size());
+            xml->setAttribute("osramB64", osMb.toBase64Encoding());
+        }
+    }
+    copyXmlToBinary(*xml, destData);
+}
+
+void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes) {
+    auto xml = getXmlFromBinary(data, sizeInBytes);
+    if (xml == nullptr)
+        return;
+
+    suppressParamListener_.store(true, std::memory_order_release);
+    if (xml->hasTagName(apvts_.state.getType())) {
+        const auto tree = juce::ValueTree::fromXml(*xml);
+        apvts_.replaceState(tree);
+        midiCc_.restoreState(tree);
+    }
+    suppressParamListener_.store(false, std::memory_order_release);
+
+    if (auto* extXml = xml->getChildByName("OpenAMExtendedSettings")) {
+        settings_.fromXml(extXml);
+        settings_.useClassicBender = false;
+        pushRtSettings();
+    }
+    if (auto* abXml = xml->getChildByName("OpenAMAbCompare"))
+        abSlots_.fromXml(abXml);
+
+    deckExpanded_.store(xml->getBoolAttribute("deckExpanded", false), std::memory_order_release);
+    keybedVisible_.store(xml->getBoolAttribute("keybedVisible", true), std::memory_order_release);
+    currentBankId_ = xml->getStringAttribute("currentBankId", "sq80_factory");
+    currentPatchIdx_ = xml->getIntAttribute("currentPatchIdx", 0);
+
+    const auto savedPath = xml->getStringAttribute("savedRomPath");
+    if (savedPath.isNotEmpty()) {
+        std::lock_guard<std::mutex> lk(metaMutex_);
+        savedRomPath_ = savedPath;
+    }
+
+    const auto patchB64 = xml->getStringAttribute("currentPatchB64");
+    if (patchB64.isNotEmpty()) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(patchB64) && mb.getSize() == sq80::kPatchSize)
+            std::memcpy(currentRawPatch_.data(), mb.getData(), sq80::kPatchSize);
+    }
+    currentRawPatch_ = packCurrentApvtsRaw();
+    queuePatchToAudio(sq80::unpackPatch(currentRawPatch_.data()), false);
+
+    const auto cartAB64 = xml->getStringAttribute("cartAB64");
+    if (cartAB64.isNotEmpty()) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(cartAB64) && mb.getSize() > 0u) {
+            const auto* d = static_cast<const uint8_t*>(mb.getData());
+            cartARaw_.assign(d, d + mb.getSize());
+            cartALoaded_.store(true, std::memory_order_release);
+        }
+    }
+    const auto cartBB64 = xml->getStringAttribute("cartBB64");
+    if (cartBB64.isNotEmpty()) {
+        juce::MemoryBlock mb;
+        if (mb.fromBase64Encoding(cartBB64) && mb.getSize() > 0u) {
+            const auto* d = static_cast<const uint8_t*>(mb.getData());
+            cartBRaw_.assign(d, d + mb.getSize());
+            cartBLoaded_.store(true, std::memory_order_release);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        const auto osB64 = xml->getStringAttribute("osramB64");
+        if (osB64.isNotEmpty() && board_->romLoaded()) {
+            juce::MemoryBlock mb;
+            if (mb.fromBase64Encoding(osB64) && mb.getSize() == sq80::Sq80Board::kOsRamSize)
+                std::memcpy(board_->osRam().data(), mb.getData(), sq80::Sq80Board::kOsRamSize);
+        }
+        if (!cartARaw_.empty() && board_->romLoaded())
+            board_->setCartridge(cartARaw_);
+        rtCurrentSlot_ = std::max(0, currentPatchIdx_) % 40;
+        rtLastEditBuf_ = currentRawPatch_;
+        standalone_.setPatch(sq80::unpackPatch(currentRawPatch_.data()));
+        refreshFallbackVfdLocked();
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+}
+
+suite::HardwareRomInfo OpenAMSQ80Processor::buildHardwareRomInfo(
+    std::function<void()> onBrowse,
+    std::function<void()> onBackup,
+    std::function<void()> onRestore) const {
+    suite::HardwareRomInfo info;
+    info.isHardwareEmulator = true;
+    info.expectedFiles = "sq80rom.low, sq80rom.hig, 2202..2205.bin (or zip / voice rom 020)";
+    {
+        std::lock_guard<std::mutex> lk(metaMutex_);
+        info.loadedPath = savedRomPath_;
+        info.firmwareRevision = romVersionStr_;
+        info.crc32Hex = romCrcStr_;
+        info.sha256 = romShaStr_;
+        info.dspTelemetry = romWarningStr_.isNotEmpty()
+            ? romWarningStr_
+            : juce::String(romLoaded_.load() ? "6809E 2 MHz / ES5503 38.46 kHz / 8x CEM3379" : "Standalone 75-wave synth fallback");
+    }
+    info.onBrowseRom = std::move(onBrowse);
+    info.onBackupNvram = std::move(onBackup);
+    info.onRestoreNvram = std::move(onRestore);
+    return info;
+}
+
+juce::String OpenAMSQ80Processor::lastRomPath() const {
+    std::lock_guard<std::mutex> lk(metaMutex_);
+    return savedRomPath_;
+}
+
+juce::String OpenAMSQ80Processor::currentBankId() const { return currentBankId_; }
+
+std::vector<std::pair<juce::String, juce::String>> OpenAMSQ80Processor::bankList() const {
+    std::vector<std::pair<juce::String, juce::String>> out;
+    out.reserve(banks_.size());
+    for (const auto& b : banks_)
+        out.emplace_back(b.id, b.name);
+    return out;
+}
+
+const OpenAMSQ80Processor::StoredBank* OpenAMSQ80Processor::findBank(const juce::String& id) const noexcept {
+    for (const auto& b : banks_) {
+        if (b.id == id)
+            return &b;
+    }
+    return nullptr;
+}
+
+OpenAMSQ80Processor::StoredBank* OpenAMSQ80Processor::findBankMut(const juce::String& id) noexcept {
+    for (auto& b : banks_) {
+        if (b.id == id)
+            return &b;
+    }
+    return nullptr;
+}
+
+juce::AudioProcessorEditor* OpenAMSQ80Processor::createEditor() {
+    return new OpenAMSQ80Editor(*this);
+}
+
+} // namespace sq80_plugin
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
+    return new sq80_plugin::OpenAMSQ80Processor();
+}
