@@ -73,6 +73,36 @@ int main() {
             proc->triggerPanic();
         }
 
+        // 2b. A held note goes silent once its note-off reaches the processor in a block it skips.
+        {
+            auto tailAfterRelease = [&](auto&& sendNoteOff) {
+                auto p = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+                p->prepareToPlay(48000.0, 256);
+                juce::AudioBuffer<float> buf(2, 256);
+                juce::MidiBuffer midi;
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+                for (int b = 0; b < 20; ++b) {
+                    p->processBlock(buf, midi);
+                    midi.clear();
+                }
+                const float held = buf.getMagnitude(0, 256);
+                midi.addEvent(juce::MidiMessage::noteOff(1, 60), 100);
+                sendNoteOff(*p, buf, midi);
+                for (int b = 0; b < 1500; ++b) {
+                    midi.clear();
+                    p->processBlock(buf, midi);
+                }
+                const float tail = buf.getMagnitude(0, 256);
+                std::cout << "  held=" << held << " tail=" << tail << "\n";
+                return held > 0.01f && tail < 1e-4f;
+            };
+            check(tailAfterRelease([](sq80_plugin::OpenAMSQ80Processor& p, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi) {
+                      auto heldLock = p.lockBoardForTest();
+                      p.processBlock(buf, midi);
+                  }),
+                  "Note-off in a try_to_lock miss block still releases the note");
+        }
+
         // 3. Editor construction, panel geometry self-test, deck overlap check, software caches.
         {
             auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);

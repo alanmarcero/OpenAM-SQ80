@@ -160,6 +160,9 @@ public:
     int currentPatchIndex() const noexcept { return currentPatchIdx_; }
     std::vector<std::pair<juce::String, juce::String>> bankList() const;
 
+    // Test-only seam: hold the board lock so processBlock's try_to_lock misses.
+    std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
+
 private:
     struct UiCmd {
         enum class Type : uint8_t {
@@ -229,6 +232,7 @@ private:
     suite::PostFxRack postFx_;
     suite::SafetyLimiter limiter_;
     suite::MidiOutFramer<16384> midiOutFramer_;
+    juce::MidiBuffer deferredMidi_;
     suite::SpscRing<UiCmd, 256> uiQueue_;
     suite::TripleBuffer<UiSnapshot> snapshotBuf_;
     suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
