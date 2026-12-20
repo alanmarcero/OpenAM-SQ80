@@ -269,8 +269,14 @@ private:
     juce::String romWarningStr_;
 
     // Audio-thread only state.
+    std::array<sq80::RawPatch, 40> rtFactoryPatches_{};
+    int rtFactoryPatchCount_ = 0;
     sq80::RawPatch rtLastEditBuf_{};
     sq80::RawPatch rtBoardPatchCopy_{};
+    sq80::RawPatch rtPrePcEditBuf_{};
+    sq80::RawPatch rtPendingPcRaw_{};
+    bool rtPendingPc_ = false;
+    int rtPendingPcCountdown_ = 0;
     std::atomic<bool> rtBoardPatchSeq_{false};
     uint64_t rtHeldLo_ = 0u;
     uint64_t rtHeldHi_ = 0u;

@@ -169,6 +169,9 @@ void OpenAMSQ80Processor::loadFactoryBank() {
     factory.patches = sq80::extractPatchesFromSysexBuffer(ptr, static_cast<size_t>(Sq80BinaryData::sq80_factory_v180_syxSize));
     if (factory.patches.empty())
         factory.patches.push_back(sq80::packPatch(sq80::makeInitPatch()));
+    rtFactoryPatchCount_ = static_cast<int>(std::min<size_t>(factory.patches.size(), rtFactoryPatches_.size()));
+    for (int i = 0; i < rtFactoryPatchCount_; ++i)
+        rtFactoryPatches_[static_cast<size_t>(i)] = factory.patches[static_cast<size_t>(i)];
     banks_.push_back(std::move(factory));
     rebuildPatchManager();
 }
@@ -759,12 +762,22 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                 rtLastEditBuf_ = cmd.raw;
                 standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
                 if (romReady) {
+                    // Wait for the 6809E to apply 0xC0 before overlaying locked edits onto $0D30.
+                    board_->readEditBuffer(rtPrePcEditBuf_.data());
                     board_->sendMidiByte(0xC0u);
                     board_->sendMidiByte(static_cast<uint8_t>(rtCurrentSlot_));
-                    board_->writeEditBuffer(cmd.raw.data());
+                    const size_t slotOff = sq80::Sq80Board::kInternalPatchesAddr
+                                         + static_cast<size_t>(rtCurrentSlot_) * sq80::kPatchSize;
+                    const bool hasDiff = std::memcmp(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize) != 0;
+                    rtPendingPc_ = hasDiff;
+                    if (hasDiff) {
+                        rtPendingPcRaw_ = cmd.raw;
+                        rtPendingPcCountdown_ = 16;
+                    }
                 }
                 break;
             case UiCmd::Type::ApplyPatch:
+                rtPendingPc_ = false;
                 rtLastEditBuf_ = cmd.raw;
                 standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
                 if (romReady) {
@@ -861,10 +874,15 @@ void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bo
             if (rt.ignoreProgramChange)
                 continue;
             const int prog = msg.getProgramChangeNumber() % 40;
+            rtPendingPc_ = false;
             rtCurrentSlot_ = prog;
             if (romReady) {
                 board_->sendMidiByte(static_cast<uint8_t>(0xC0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
                 board_->sendMidiByte(static_cast<uint8_t>(prog));
+            }
+            if (!romReady && rtFactoryPatchCount_ > 0) {
+                rtLastEditBuf_ = rtFactoryPatches_[static_cast<size_t>(prog % rtFactoryPatchCount_)];
+                standalone_.setPatch(sq80::unpackPatch(rtLastEditBuf_.data()));
             }
             continue;
         }
@@ -1027,6 +1045,11 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         }
         sq80::RawPatch curEdit{};
         board_->readEditBuffer(curEdit.data());
+        if (rtPendingPc_ && (curEdit != rtPrePcEditBuf_ || --rtPendingPcCountdown_ <= 0)) {
+            rtPendingPc_ = false;
+            board_->writeEditBuffer(rtPendingPcRaw_.data());
+            curEdit = rtPendingPcRaw_;
+        }
         if (curEdit != rtLastEditBuf_) {
             rtLastEditBuf_ = curEdit;
             standalone_.setPatch(sq80::unpackPatch(curEdit.data()));

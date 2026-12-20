@@ -166,8 +166,9 @@ float Sq80StandaloneEngine::stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, 
     }
     const float delaySec = 0.005f + 4.0f * (static_cast<float>(spec.delay & 0x3Fu) / 63.0f);
     l.delayEnv = std::min(1.0f, l.delayEnv + dt / delaySec);
-    const float depth = (static_cast<float>(spec.l1 & 0x3Fu)
-                         + l.delayEnv * static_cast<float>((spec.l2 & 0x3Fu) - (spec.l1 & 0x3Fu))) / 63.0f;
+    const float l1 = static_cast<float>(spec.l1 & 0x3Fu);
+    const float l2 = static_cast<float>(spec.l2 & 0x3Fu);
+    const float depth = (l1 + l.delayEnv * (l2 - l1)) / 63.0f;
     float w = 0.0f;
     if (spec.wave == 0u) w = 1.0f - 4.0f * std::abs(l.phase - 0.5f);
     if (spec.wave == 1u) w = 2.0f * l.phase - 1.0f;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "hw/Es5503Doc.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
