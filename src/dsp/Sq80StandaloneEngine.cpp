@@ -94,6 +94,7 @@ void Sq80StandaloneEngine::buildSynthWaves() noexcept {
 
 void Sq80StandaloneEngine::prepare(double sampleRate) noexcept {
     sampleRate_ = std::max(sampleRate, 8000.0);
+    masterGainLen_ = std::max(1, static_cast<int>(std::lround(sampleRate_ * 0.005)));
     for (Voice& v : voices_)
         v.filter.prepare(sampleRate_);
     reset();
@@ -115,6 +116,8 @@ void Sq80StandaloneEngine::reset() noexcept {
     sustain_ = false;
     peakL_ = 0.0f;
     peakR_ = 0.0f;
+    masterGainCur_ = -1.0f;
+    masterGainLeft_ = 0;
 }
 
 float Sq80StandaloneEngine::timeToSec(uint8_t t0To63) noexcept {
@@ -372,8 +375,19 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
             blkVoicePeak[vi] = std::max(blkVoicePeak[vi], std::max(std::abs(vL), std::abs(vR)));
         }
 
-        const float yL = std::tanh(sumL * 0.65f * masterGain_) * 0.95f;
-        const float yR = std::tanh(sumR * 0.65f * masterGain_) * 0.95f;
+        if (masterGainCur_ < 0.0f) {
+            masterGainCur_ = masterGainTarget_ = masterGain_;
+            masterGainLeft_ = 0;
+        } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
+            masterGainTarget_ = masterGain_;
+            masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(masterGainLen_);
+            masterGainLeft_ = masterGainLen_;
+        }
+        if (masterGainLeft_ > 0)
+            masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
+
+        const float yL = std::tanh(sumL * 0.65f * masterGainCur_) * 0.95f;
+        const float yR = std::tanh(sumR * 0.65f * masterGainCur_) * 0.95f;
         outL[i] = yL;
         outR[i] = yR;
         blkPeakL = std::max(blkPeakL, std::abs(yL));

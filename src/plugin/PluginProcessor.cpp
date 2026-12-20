@@ -914,8 +914,32 @@ void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bo
     }
 }
 
+void OpenAMSQ80Processor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (bypassReleased_)
+        return;
+    std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    deferredMidi_.clear();
+    standalone_.setSustain(false);
+    standalone_.allNotesOff();
+    if (board_ && board_->romLoaded()) {
+        for (uint8_t ch = 0; ch < 16; ++ch) {
+            board_->sendMidiByte(static_cast<uint8_t>(0xB0u | ch));
+            board_->sendMidiByte(64u);
+            board_->sendMidiByte(0u);
+            board_->sendMidiByte(static_cast<uint8_t>(0xB0u | ch));
+            board_->sendMidiByte(123u);
+            board_->sendMidiByte(0u);
+        }
+    }
+    bypassReleased_ = true;
+}
+
 void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
+    bypassReleased_ = false;
     const int numSamples = buffer.getNumSamples();
     if (buffer.getNumChannels() < 2 || numSamples <= 0) {
         buffer.clear();

@@ -88,6 +88,11 @@ private:
     Sq80Patch patch_ = makeInitPatch();
     double sampleRate_ = 48000.0;
     float masterGain_ = 1.0f;
+    float masterGainCur_ = -1.0f;
+    float masterGainTarget_ = 1.0f;
+    float masterGainStep_ = 0.0f;
+    int masterGainLen_ = 240;
+    int masterGainLeft_ = 0;
     float pitchBend_ = 0.0f;
     float modWheel_ = 0.0f;
     float channelAt_ = 0.0f;

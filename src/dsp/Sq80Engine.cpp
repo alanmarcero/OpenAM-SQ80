@@ -22,8 +22,17 @@ void Sq80Engine::prepare(double sampleRate) noexcept {
     cpuCyclesPerSample_ = Sq80Board::kCpuClockHz / sampleRate_;
 
     constexpr double kPi = 3.14159265358979323846;
-    const double reconFc = std::min(15500.0, sampleRate_ * 0.42);
-    reconAlpha_ = static_cast<float>(1.0 - std::exp(-2.0 * kPi * reconFc / sampleRate_));
+    const double reconFc = std::min(20000.0, sampleRate_ * 0.42);
+    const double rw0 = 2.0 * kPi * reconFc / sampleRate_;
+    const double rcw = std::cos(rw0);
+    const double rAlpha = std::sin(rw0) * 0.7071067811865475;
+    const double rInvA0 = 1.0 / (1.0 + rAlpha);
+    reconB0_ = static_cast<float>(((1.0 - rcw) * 0.5) * rInvA0);
+    reconB1_ = static_cast<float>((1.0 - rcw) * rInvA0);
+    reconB2_ = reconB0_;
+    reconA1_ = static_cast<float>((-2.0 * rcw) * rInvA0);
+    reconA2_ = static_cast<float>((1.0 - rAlpha) * rInvA0);
+    masterGainLen_ = std::max(1, static_cast<int>(std::lround(sampleRate_ * 0.005)));
 
     const double bqFc = std::min(16500.0, sampleRate_ * 0.42);
     const double w0 = 2.0 * kPi * bqFc / sampleRate_;
@@ -61,6 +70,8 @@ void Sq80Engine::resetAudio() noexcept {
     dcY1R_ = 0.0f;
     peakL_ = 0.0f;
     peakR_ = 0.0f;
+    masterGainCur_ = -1.0f;
+    masterGainLeft_ = 0;
     scopeRing_.fill(0.0f);
     scopePos_ = 0;
 }
@@ -79,9 +90,10 @@ void Sq80Engine::stepDocTick(Sq80Board& board) noexcept {
 
 float Sq80Engine::filterVoice(size_t v, float x) noexcept {
     if (authenticDac_) {
-        reconLp1_[v] = flushDenorm(reconLp1_[v] + reconAlpha_ * (x - reconLp1_[v]));
-        reconLp2_[v] = flushDenorm(reconLp2_[v] + reconAlpha_ * (reconLp1_[v] - reconLp2_[v]));
-        return reconLp2_[v];
+        const float y = reconB0_ * x + reconLp1_[v];
+        reconLp1_[v] = flushDenorm(reconB1_ * x - reconA1_ * y + reconLp2_[v]);
+        reconLp2_[v] = flushDenorm(reconB2_ * x - reconA2_ * y);
+        return y;
     }
     const float y = bqB0_ * x + smoothBqZ1_[v];
     smoothBqZ1_[v] = flushDenorm(bqB1_ * x - bqA1_ * y + smoothBqZ2_[v]);
@@ -180,8 +192,19 @@ void Sq80Engine::renderBlock(Sq80Board& board, float* outL, float* outR, int num
             blkVoicePeak[v] = std::max(blkVoicePeak[v], std::max(std::abs(vL), std::abs(vR)));
         }
 
-        const float yL = sumL * 0.68f * masterGain_;
-        const float yR = sumR * 0.68f * masterGain_;
+        if (masterGainCur_ < 0.0f) {
+            masterGainCur_ = masterGainTarget_ = masterGain_;
+            masterGainLeft_ = 0;
+        } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
+            masterGainTarget_ = masterGain_;
+            masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(masterGainLen_);
+            masterGainLeft_ = masterGainLen_;
+        }
+        if (masterGainLeft_ > 0)
+            masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
+
+        const float yL = sumL * 0.68f * masterGainCur_;
+        const float yR = sumR * 0.68f * masterGainCur_;
 
         const float hpL = flushDenorm(yL - dcX1L_ + dcCoeff_ * dcY1L_);
         dcX1L_ = yL;

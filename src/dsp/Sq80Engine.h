@@ -48,8 +48,13 @@ private:
     bool authenticDac_ = true;
     bool turboMidi_ = true;
     float masterGain_ = 1.0f;
+    float masterGainCur_ = -1.0f;
+    float masterGainTarget_ = 1.0f;
+    float masterGainStep_ = 0.0f;
+    int masterGainLen_ = 240;
+    int masterGainLeft_ = 0;
 
-    float reconAlpha_ = 0.5f;
+    float reconB0_ = 1.0f, reconB1_ = 0.0f, reconB2_ = 0.0f, reconA1_ = 0.0f, reconA2_ = 0.0f;
     float bqB0_ = 1.0f, bqB1_ = 0.0f, bqB2_ = 0.0f, bqA1_ = 0.0f, bqA2_ = 0.0f;
     float dcCoeff_ = 0.999f;
 

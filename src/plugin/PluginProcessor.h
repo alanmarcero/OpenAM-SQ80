@@ -83,6 +83,7 @@ public:
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+    void processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -233,6 +234,7 @@ private:
     suite::SafetyLimiter limiter_;
     suite::MidiOutFramer<16384> midiOutFramer_;
     juce::MidiBuffer deferredMidi_;
+    bool bypassReleased_ = false;
     suite::SpscRing<UiCmd, 256> uiQueue_;
     suite::TripleBuffer<UiSnapshot> snapshotBuf_;
     suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
