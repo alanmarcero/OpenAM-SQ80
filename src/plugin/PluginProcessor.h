@@ -160,6 +160,7 @@ public:
     juce::String currentBankId() const;
     int currentPatchIndex() const noexcept { return currentPatchIdx_; }
     std::vector<std::pair<juce::String, juce::String>> bankList() const;
+    void rescanUserBanks();
 
     // Test-only seam: hold the board lock so processBlock's try_to_lock misses.
     std::unique_lock<std::mutex> lockBoardForTest() { return std::unique_lock<std::mutex>(boardMutex_); }
@@ -190,11 +191,17 @@ private:
         juce::String id;
         juce::String name;
         suite::BankKind kind = suite::BankKind::Factory;
+        bool readOnly = false;
+        bool fromDiskScan = false;
+        juce::File folderPath;
         std::vector<sq80::RawPatch> patches;
+        std::vector<juce::File> patchFiles;
     };
 
     void initAfterConstruction();
+    juce::File userBanksRoot() const;
     void loadFactoryBank();
+    void scanDiskUserBanks();
     void rebuildPatchManager();
     void runRomAutoDiscovery();
     void tryLoadEmbeddedRom(sq80::Sq80RomSet& set) const;

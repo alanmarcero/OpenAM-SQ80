@@ -113,6 +113,8 @@ void OpenAMSQ80Processor::initAfterConstruction() {
     if (opts_.isolatedDataDir != juce::File()) {
         opts_.isolatedDataDir.createDirectory();
         patchManager_.setDatabaseFile(opts_.isolatedDataDir.getChildFile("patch-db.json"));
+    } else if (wrapperType != wrapperType_Undefined) {
+        patchManager_.loadDatabase();
     }
 
     settings_.loadDefaults("OpenAM-SQ80", settingsFile());
@@ -159,12 +161,21 @@ juce::File OpenAMSQ80Processor::settingsFile() const {
     return {};
 }
 
+juce::File OpenAMSQ80Processor::userBanksRoot() const {
+    if (opts_.isolatedDataDir != juce::File())
+        return opts_.isolatedDataDir.getChildFile("UserBanks");
+    return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+        .getChildFile("OpenAM-SQ80")
+        .getChildFile("UserBanks");
+}
+
 void OpenAMSQ80Processor::loadFactoryBank() {
     banks_.clear();
     StoredBank factory;
     factory.id = "sq80_factory";
     factory.name = "INT Factory v1.80";
     factory.kind = suite::BankKind::Factory;
+    factory.readOnly = true;
     const auto* ptr = reinterpret_cast<const uint8_t*>(Sq80BinaryData::sq80_factory_v180_syx);
     factory.patches = sq80::extractPatchesFromSysexBuffer(ptr, static_cast<size_t>(Sq80BinaryData::sq80_factory_v180_syxSize));
     if (factory.patches.empty())
@@ -173,6 +184,69 @@ void OpenAMSQ80Processor::loadFactoryBank() {
     for (int i = 0; i < rtFactoryPatchCount_; ++i)
         rtFactoryPatches_[static_cast<size_t>(i)] = factory.patches[static_cast<size_t>(i)];
     banks_.push_back(std::move(factory));
+    scanDiskUserBanks();
+    rebuildPatchManager();
+}
+
+void OpenAMSQ80Processor::scanDiskUserBanks() {
+    static constexpr int64_t kMaxSysexBytes = 16LL * 1024LL * 1024LL;
+    banks_.erase(std::remove_if(banks_.begin(), banks_.end(),
+                                [](const StoredBank& b) { return b.fromDiskScan; }),
+                 banks_.end());
+
+    const auto zipCache = patchManager_.zipCacheDirectory();
+    auto scanTarget = [&](const juce::String& bankId, const juce::String& bankName,
+                          const juce::File& target, bool readOnly, bool recursive) {
+        if (findBankMut(bankId) != nullptr)
+            return;
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            target, ".syx;.mid", zipCache, recursive);
+        StoredBank sb;
+        sb.id = bankId;
+        sb.name = bankName;
+        sb.kind = suite::BankKind::User;
+        sb.readOnly = readOnly;
+        sb.fromDiskScan = true;
+        sb.folderPath = target;
+        for (const auto& f : files) {
+            if (!f.existsAsFile() || f.getSize() <= 0 || f.getSize() > kMaxSysexBytes)
+                continue;
+            juce::MemoryBlock mb;
+            if (!f.loadFileAsData(mb) || mb.getSize() == 0u)
+                continue;
+            const auto extracted = sq80::extractPatchesFromSysexBuffer(
+                static_cast<const uint8_t*>(mb.getData()), mb.getSize());
+            for (const auto& rp : extracted) {
+                sb.patches.push_back(rp);
+                sb.patchFiles.push_back(f);
+            }
+        }
+        if (!sb.patches.empty())
+            banks_.push_back(std::move(sb));
+    };
+
+    const auto root = userBanksRoot();
+    if (root.isDirectory()) {
+        scanTarget("user_root", "UserBanks Root", root, false, false);
+        const bool skipCache = (zipCache != juce::File() && zipCache.isAChildOf(root));
+        for (const auto& sub : root.findChildFiles(juce::File::findDirectories, false)) {
+            if (sub.isSymbolicLink() || (skipCache && (sub == zipCache || sub.isAChildOf(zipCache))))
+                continue;
+            scanTarget("user_" + sub.getFileName(), sub.getFileName(), sub, false, true);
+        }
+    }
+    for (const auto& src : patchManager_.externalSources()) {
+        if (!src.enabled)
+            continue;
+        const juce::File target(src.path);
+        if (!target.exists())
+            continue;
+        scanTarget("ext_" + src.id, target.getFileNameWithoutExtension(), target, true, true);
+    }
+}
+
+void OpenAMSQ80Processor::rescanUserBanks() {
+    scanDiskUserBanks();
     rebuildPatchManager();
 }
 
@@ -185,8 +259,9 @@ void OpenAMSQ80Processor::rebuildPatchManager() {
         br.id = b.id;
         br.name = b.name;
         br.kind = b.kind;
-        br.readOnly = (b.kind == suite::BankKind::Factory);
+        br.readOnly = b.readOnly || (b.kind == suite::BankKind::Factory);
         br.originalIndex = static_cast<int>(bi);
+        br.folderPath = b.folderPath;
         br.patches.reserve(b.patches.size());
         for (size_t si = 0u; si < b.patches.size(); ++si) {
             suite::PatchRecord pr;
@@ -198,6 +273,8 @@ void OpenAMSQ80Processor::rebuildPatchManager() {
             pr.stdCategory = suite::mapNativeCategoryToStandard({}, pr.name);
             pr.contentHash = suite::fnv1a64(b.patches[si].data(), sq80::kPatchSize);
             pr.readOnly = br.readOnly;
+            if (si < b.patchFiles.size())
+                pr.sourceFile = b.patchFiles[si];
             br.patches.push_back(std::move(pr));
         }
         recs.push_back(std::move(br));
@@ -439,15 +516,16 @@ void OpenAMSQ80Processor::selectBankPatch(const juce::String& bankId, int slotId
     currentRawPatch_ = sq80::packPatch(unpacked);
 
     syncApvtsFromPatch(unpacked);
-    if (bank->id == "sq80_factory" && romLoaded_.load(std::memory_order_acquire)) {
+    if (romLoaded_.load(std::memory_order_acquire)) {
         UiCmd cmd;
         cmd.type = UiCmd::Type::SelectProgram;
-        cmd.a = static_cast<uint8_t>(clamped);
+        cmd.a = static_cast<uint8_t>(clamped % 40);
+        cmd.b = (bank->id == "sq80_factory") ? 0u : 1u;
         cmd.raw = currentRawPatch_;
         uiQueue_.push(cmd);
-    }
-    if (bank->id != "sq80_factory" || !romLoaded_.load(std::memory_order_acquire))
+    } else {
         queuePatchToAudio(unpacked, false);
+    }
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
         rtCurrentSlot_ = clamped % 40;
@@ -762,12 +840,19 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                 rtLastEditBuf_ = cmd.raw;
                 standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
                 if (romReady) {
+                    const size_t slotOff = sq80::Sq80Board::kInternalPatchesAddr
+                                         + static_cast<size_t>(rtCurrentSlot_) * sq80::kPatchSize;
+                    if (cmd.b != 0u) {
+                        std::memcpy(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize);
+                    } else if (rtCurrentSlot_ < rtFactoryPatchCount_) {
+                        std::memcpy(board_->osRam().data() + slotOff,
+                                    rtFactoryPatches_[static_cast<size_t>(rtCurrentSlot_)].data(),
+                                    sq80::kPatchSize);
+                    }
                     // Wait for the 6809E to apply 0xC0 before overlaying locked edits onto $0D30.
                     board_->readEditBuffer(rtPrePcEditBuf_.data());
                     board_->sendMidiByte(0xC0u);
                     board_->sendMidiByte(static_cast<uint8_t>(rtCurrentSlot_));
-                    const size_t slotOff = sq80::Sq80Board::kInternalPatchesAddr
-                                         + static_cast<size_t>(rtCurrentSlot_) * sq80::kPatchSize;
                     const bool hasDiff = std::memcmp(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize) != 0;
                     rtPendingPc_ = hasDiff;
                     if (hasDiff) {

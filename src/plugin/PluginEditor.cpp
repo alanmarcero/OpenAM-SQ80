@@ -415,6 +415,7 @@ bool OpenAMSQ80Editor::isSettingsOpen() const noexcept {
 void OpenAMSQ80Editor::openPatchBrowser() {
     closeSettingsDialog();
     if (patchBrowser_ != nullptr) {
+        proc_.rescanUserBanks();
         patchBrowser_->reload();
         patchBrowser_->setVisible(true);
         patchBrowser_->toFront(true);
@@ -431,6 +432,7 @@ void OpenAMSQ80Editor::openPatchBrowser() {
     cb.onImportFiles = [this]() { browseImportSysex(); };
     cb.onExportSyx = [this]() { browseSaveSysex(); };
     cb.onLoadCartridge = [this](const juce::String& slotId) { browseImportSysex(slotId); };
+    cb.onRescan = [this]() { proc_.rescanUserBanks(); };
     cb.onClose = [safe = juce::Component::SafePointer<OpenAMSQ80Editor>(this)]() {
         juce::MessageManager::callAsync([safe]() {
             if (safe != nullptr)
