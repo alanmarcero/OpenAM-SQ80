@@ -146,6 +146,7 @@ OpenAMSQ80Editor::~OpenAMSQ80Editor() {
     stopTimer();
     releaseAllQwertyNotes();
     panel_.releaseAllInputs();
+    deck_.releaseAllInputs();
     juce::PopupMenu::dismissAllActiveMenus();
     activeChooser_.reset();
     settingsDialog_.reset();
@@ -343,6 +344,8 @@ void OpenAMSQ80Editor::resized() {
 }
 
 void OpenAMSQ80Editor::setDeckExpanded(bool expanded) {
+    if (!expanded)
+        deck_.releaseAllInputs();
     proc_.setDeckExpanded(expanded);
     deckBtn_.setToggleState(expanded, juce::dontSendNotification);
     deckBtn_.setButtonText(expanded ? "EDIT DECK ^" : "EDIT DECK v");
@@ -484,10 +487,11 @@ void OpenAMSQ80Editor::refreshFromProcessorNow() {
     refreshBankCombo();
     const int pi = proc_.currentPatchIndex();
     const juce::String name = juce::String(snap.patchName).trim();
-    if (pi != lastPatchIdx_ || patchBtn_.getButtonText().isEmpty()) {
+    const juce::String num = juce::String(pi + 1).paddedLeft('0', 2);
+    const juce::String label = num + " " + (name.isEmpty() ? juce::String("INIT") : name);
+    if (pi != lastPatchIdx_ || patchBtn_.getButtonText() != label) {
         lastPatchIdx_ = pi;
-        const juce::String num = juce::String(pi + 1).paddedLeft('0', 2);
-        patchBtn_.setButtonText(num + " " + (name.isEmpty() ? juce::String("INIT") : name));
+        patchBtn_.setButtonText(label);
     }
 
     const int ab = proc_.activeAbSlot();
@@ -499,6 +503,7 @@ void OpenAMSQ80Editor::refreshFromProcessorNow() {
 }
 
 void OpenAMSQ80Editor::timerCallback() {
+    proc_.syncPendingMidiProgramMessageThread();
     sq80::Sq80Patch boardPatch;
     if (proc_.consumeBoardPatchChanged(boardPatch))
         proc_.syncApvtsFromPatch(boardPatch);

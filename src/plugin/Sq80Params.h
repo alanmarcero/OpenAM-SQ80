@@ -32,9 +32,9 @@ struct Spec {
 };
 
 #define SQ80_ENV_SPECS(N, I) \
-    {"env" #N "_l1", "L1", Kind::SignedInt, -63, 63, (I == 3 ? 63 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l1 = int8_t(v); }}, \
-    {"env" #N "_l2", "L2", Kind::SignedInt, -63, 63, (I == 3 ? 54 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l2 = int8_t(v); }}, \
-    {"env" #N "_l3", "L3", Kind::SignedInt, -63, 63, (I == 3 ? 48 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l3 = int8_t(v); }}, \
+    {"env" #N "_l1", "L1", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, 63, [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l1 = int8_t(v); }}, \
+    {"env" #N "_l2", "L2", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, (I == 3 ? 54 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l2 = int8_t(v); }}, \
+    {"env" #N "_l3", "L3", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, (I == 3 ? 48 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l3 = int8_t(v); }}, \
     {"env" #N "_t1", "T1", Kind::Int, 0, 63, 0, [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t1 = uint8_t(v); }}, \
     {"env" #N "_t2", "T2", Kind::Int, 0, 63, (I == 3 ? 18 : 20), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t2 = uint8_t(v); }}, \
     {"env" #N "_t3", "T3", Kind::Int, 0, 63, (I == 3 ? 24 : 30), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t3 = uint8_t(v); }}, \
@@ -103,9 +103,9 @@ inline const std::vector<Spec>& patchSpecs() {
         {"mode_cyc", "CYC", Kind::Bool, 0, 1, 0, [](const sq80::Sq80Patch& p) noexcept { return p.cyc ? 1 : 0; }, [](sq80::Sq80Patch& p, int v) noexcept { p.cyc = (v != 0); }},
         {"split_on", "SPLT", Kind::Bool, 0, 1, 0, [](const sq80::Sq80Patch& p) noexcept { return p.splitOn ? 1 : 0; }, [](sq80::Sq80Patch& p, int v) noexcept { p.splitOn = (v != 0); }},
         {"split_pt", "KEY", Kind::Int, 0, 127, 60, [](const sq80::Sq80Patch& p) noexcept { return int(p.splitPoint); }, [](sq80::Sq80Patch& p, int v) noexcept { p.splitPoint = uint8_t(v); }},
-        {"split_prog", "SPRG", Kind::Int, 0, 39, 0, [](const sq80::Sq80Patch& p) noexcept { return int(std::min<int>(p.splitProg, 39)); }, [](sq80::Sq80Patch& p, int v) noexcept { p.splitProg = uint8_t(v); }},
+        {"split_prog", "SPRG", Kind::Int, 0, 119, 0, [](const sq80::Sq80Patch& p) noexcept { return int(std::min<int>(p.splitProg, 119)); }, [](sq80::Sq80Patch& p, int v) noexcept { p.splitProg = uint8_t(v); }},
         {"layer_on", "LAYR", Kind::Bool, 0, 1, 0, [](const sq80::Sq80Patch& p) noexcept { return p.layerOn ? 1 : 0; }, [](sq80::Sq80Patch& p, int v) noexcept { p.layerOn = (v != 0); }},
-        {"layer_prog", "LPRG", Kind::Int, 0, 39, 0, [](const sq80::Sq80Patch& p) noexcept { return int(std::min<int>(p.layerProg, 39)); }, [](sq80::Sq80Patch& p, int v) noexcept { p.layerProg = uint8_t(v); }},
+        {"layer_prog", "LPRG", Kind::Int, 0, 119, 0, [](const sq80::Sq80Patch& p) noexcept { return int(std::min<int>(p.layerProg, 119)); }, [](sq80::Sq80Patch& p, int v) noexcept { p.layerProg = uint8_t(v); }},
     };
     return kSpecs;
 }

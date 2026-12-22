@@ -25,7 +25,9 @@ public:
     };
 
     Sq80EditorDeck(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb);
+    ~Sq80EditorDeck() override { releaseAllInputs(); }
 
+    void releaseAllInputs();
     void setSnapshot(const sq80_plugin::UiSnapshot& snap);
     bool hasAnyOverlap() const noexcept;
     bool hasValidSoftwareCache() const noexcept;

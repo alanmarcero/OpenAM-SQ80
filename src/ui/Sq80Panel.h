@@ -67,12 +67,14 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
 
 private:
     enum class DragTarget : uint8_t { None = 0, Button, Volume, DataSlider, PitchWheel, ModWheel };
 
+    void markFrameDirty() noexcept { frameDirty_ = true; repaint(); }
     void buildGeometry();
     void rebuildChassisCacheIfNeeded(double scale);
     void paintStaticChassis(juce::Graphics& g) const;
@@ -127,6 +129,9 @@ private:
     juce::Image frameBuffer_;
     double cachedScale_ = 0.0;
     int cachedChassisH_ = 0;
+    bool frameDirty_ = true;
+    bool hasPaintedOnce_ = false;
+    bool prevHadAudio_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Sq80Panel)
 };

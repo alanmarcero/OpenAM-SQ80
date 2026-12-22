@@ -223,25 +223,74 @@ void Sq80Panel::setKeybedVisible(bool visible) {
     keybedVisible_ = visible;
     cachedChassisH_ = 0;
     resized();
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::setSnapshot(const sq80_plugin::UiSnapshot& snap) {
+    const int nextPitch = (dragTarget_ != DragTarget::PitchWheel) ? snap.pitchBend14 : pitchBend14_;
+    const int nextMod = (dragTarget_ != DragTarget::ModWheel) ? snap.modWheel7 : modWheel7_;
+
+    const bool vfdChanged = !hasPaintedOnce_
+        || snap.vfdRevision != snap_.vfdRevision
+        || snap.vfdCursorPos != snap_.vfdCursorPos
+        || snap.vfdCursorVisible != snap_.vfdCursorVisible
+        || snap.vfdCursorBlink != snap_.vfdCursorBlink
+        || snap.vfdChars != snap_.vfdChars
+        || snap.vfdUnderline != snap_.vfdUnderline;
+
+    if (snap.heldNotesLo != snap_.heldNotesLo || snap.heldNotesHi != snap_.heldNotesHi)
+        keybed_.setHeldNotes(snap.heldNotesLo, snap.heldNotesHi);
+
+    bool voiceChanged = false;
+    bool anyVoiceLit = false;
+    for (size_t v = 0; v < 8; ++v) {
+        const float nv = snap.voiceLevels[v];
+        const float ov = snap_.voiceLevels[v];
+        if (nv > 0.02f) anyVoiceLit = true;
+        if (std::abs(nv - ov) > 0.006f || (nv <= 0.02f && ov > 0.02f))
+            voiceChanged = true;
+    }
+
+    const bool hasAudioNow = anyVoiceLit || snap.peakL > 0.002f || snap.peakR > 0.002f;
+    const bool meterChanged = std::abs(snap.peakL - snap_.peakL) > 0.004f
+        || std::abs(snap.peakR - snap_.peakR) > 0.004f
+        || (snap.peakL <= 0.001f && snap_.peakL > 0.001f)
+        || (snap.peakR <= 0.001f && snap_.peakR > 0.001f);
+
+    const bool visualChanged = vfdChanged
+        || voiceChanged
+        || meterChanged
+        || hasAudioNow
+        || prevHadAudio_
+        || nextPitch != pitchBend14_
+        || nextMod != modWheel7_
+        || snap.dataSlider7 != snap_.dataSlider7
+        || std::abs(snap.masterVol01 - snap_.masterVol01) > 0.002f
+        || snap.romLoaded != snap_.romLoaded
+        || snap.authenticDac != snap_.authenticDac
+        || snap.cartALoaded != snap_.cartALoaded
+        || snap.cartBLoaded != snap_.cartBLoaded
+        || snap.midiActivity != snap_.midiActivity
+        || std::memcmp(snap.patchName, snap_.patchName, sizeof(snap.patchName)) != 0
+        || std::memcmp(snap.romVersion, snap_.romVersion, sizeof(snap.romVersion)) != 0;
+
     snap_ = snap;
-    vfd_.setState(snap.vfdChars.data(), snap.vfdUnderline.data(),
-                  snap.vfdCursorPos, snap.vfdCursorVisible, snap.vfdCursorBlink);
-    keybed_.setHeldNotes(snap.heldNotesLo, snap.heldNotesHi);
-    if (dragTarget_ != DragTarget::PitchWheel)
-        pitchBend14_ = snap.pitchBend14;
-    if (dragTarget_ != DragTarget::ModWheel)
-        modWheel7_ = snap.modWheel7;
-    repaint();
+    pitchBend14_ = nextPitch;
+    modWheel7_ = nextMod;
+    prevHadAudio_ = hasAudioNow;
+
+    if (vfdChanged) {
+        vfd_.setState(snap.vfdChars.data(), snap.vfdUnderline.data(),
+                      snap.vfdCursorPos, snap.vfdCursorVisible, snap.vfdCursorBlink);
+    }
+    if (visualChanged)
+        markFrameDirty();
 }
 
 void Sq80Panel::setBlinkPhase(bool phaseOn) {
     vfd_.setBlinkPhase(phaseOn);
     if (snap_.vfdCursorVisible && snap_.vfdCursorBlink)
-        repaint();
+        markFrameDirty();
 }
 
 void Sq80Panel::releaseAllInputs() {
@@ -278,7 +327,7 @@ void Sq80Panel::setVolumeFromY(float y) {
     snap_.masterVol01 = norm;
     if (auto* p = proc_.apvts().getParameter("master_vol"))
         p->setValueNotifyingHost(norm);
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::setDataSliderFromY(float y) {
@@ -287,21 +336,21 @@ void Sq80Panel::setDataSliderFromY(float y) {
     snap_.dataSlider7 = static_cast<int>(std::lround(norm * 127.0f));
     if (auto* p = proc_.apvts().getParameter("data_slider"))
         p->setValueNotifyingHost(norm);
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::setPitchFromY(float y) {
     const float t = 1.0f - (y - (pitchWheelRect_.getY() + 10.0f)) / std::max(1.0f, pitchWheelRect_.getHeight() - 20.0f);
     pitchBend14_ = static_cast<int>(std::lround(std::clamp(t, 0.0f, 1.0f) * 16383.0f));
     proc_.sendUiPitchBend(pitchBend14_);
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::setModFromY(float y) {
     const float t = 1.0f - (y - (modWheelRect_.getY() + 10.0f)) / std::max(1.0f, modWheelRect_.getHeight() - 20.0f);
     modWheel7_ = static_cast<int>(std::lround(std::clamp(t, 0.0f, 1.0f) * 127.0f));
     proc_.sendUiModWheel(modWheel7_);
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::mouseDown(const juce::MouseEvent& e) {
@@ -360,7 +409,7 @@ void Sq80Panel::mouseDown(const juce::MouseEvent& e) {
         dragTarget_ = DragTarget::Button;
         pressedButtonIdx_ = bi;
         proc_.sendUiButton(buttons_[static_cast<size_t>(bi)].id, true);
-        repaint();
+        markFrameDirty();
     }
 }
 
@@ -389,17 +438,22 @@ void Sq80Panel::mouseUp(const juce::MouseEvent&) {
         proc_.sendUiPitchBend(8192);
     }
     dragTarget_ = DragTarget::None;
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (isPopupTrigger(e))
+        return;
+    // Release any click-2 mouseDown button/wheel/gesture before resetting so controls never stick or nest.
+    releaseAllInputs();
+
     if (volSliderRect_.expanded(6.0f).contains(e.position)) {
         if (auto* p = proc_.apvts().getParameter("master_vol")) {
             p->beginChangeGesture();
             p->setValueNotifyingHost(p->getDefaultValue());
             p->endChangeGesture();
             snap_.masterVol01 = p->getDefaultValue();
-            repaint();
+            markFrameDirty();
         }
         return;
     }
@@ -409,14 +463,50 @@ void Sq80Panel::mouseDoubleClick(const juce::MouseEvent& e) {
             p->setValueNotifyingHost(0.5f);
             p->endChangeGesture();
             snap_.dataSlider7 = 64;
-            repaint();
+            markFrameDirty();
         }
         return;
     }
     if (keybedVisible_ && modWheelRect_.expanded(6.0f).contains(e.position)) {
         modWheel7_ = 0;
         proc_.sendUiModWheel(0);
-        repaint();
+        markFrameDirty();
+    }
+}
+
+void Sq80Panel::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (!proc_.extendedSettings().scrollWheelEnabled || std::abs(wheel.deltaY) < 1e-4f || dragTarget_ != DragTarget::None)
+        return;
+    const float dir = (wheel.deltaY > 0.0f) ? 1.0f : -1.0f;
+    if (volSliderRect_.expanded(6.0f).contains(e.position)) {
+        if (auto* p = proc_.apvts().getParameter("master_vol")) {
+            const float step = e.mods.isShiftDown() ? 0.01f : 0.04f;
+            const float next = std::clamp(snap_.masterVol01 + dir * step, 0.0f, 1.0f);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(next);
+            p->endChangeGesture();
+            snap_.masterVol01 = next;
+            markFrameDirty();
+        }
+        return;
+    }
+    if (dataSliderRect_.expanded(6.0f).contains(e.position)) {
+        if (auto* p = proc_.apvts().getParameter("data_slider")) {
+            const int step = e.mods.isShiftDown() ? 1 : 4;
+            const int next = std::clamp(snap_.dataSlider7 + static_cast<int>(dir) * step, 0, 127);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(static_cast<float>(next) / 127.0f);
+            p->endChangeGesture();
+            snap_.dataSlider7 = next;
+            markFrameDirty();
+        }
+        return;
+    }
+    if (keybedVisible_ && modWheelRect_.expanded(6.0f).contains(e.position)) {
+        const int step = e.mods.isShiftDown() ? 1 : 6;
+        modWheel7_ = std::clamp(modWheel7_ + static_cast<int>(dir) * step, 0, 127);
+        proc_.sendUiModWheel(modWheel7_);
+        markFrameDirty();
     }
 }
 
@@ -424,7 +514,7 @@ void Sq80Panel::mouseMove(const juce::MouseEvent& e) {
     const int bi = hitTestButton(e.position);
     if (bi != hoverButtonIdx_) {
         hoverButtonIdx_ = bi;
-        repaint();
+        markFrameDirty();
     }
 }
 
@@ -432,7 +522,7 @@ void Sq80Panel::mouseExit(const juce::MouseEvent&) {
     if (hoverButtonIdx_ < 0)
         return;
     hoverButtonIdx_ = -1;
-    repaint();
+    markFrameDirty();
 }
 
 void Sq80Panel::paintSq80Wordmark(juce::Graphics& g, juce::Rectangle<float> r) const {
@@ -1221,56 +1311,63 @@ void Sq80Panel::paint(juce::Graphics& g) {
     const int lh = currentLogicalH();
     const int pw = chassisCache_.getWidth();
     const int ph = chassisCache_.getHeight();
-    if (!frameBuffer_.isValid() || frameBuffer_.getWidth() != pw || frameBuffer_.getHeight() != ph)
+    if (!frameBuffer_.isValid() || frameBuffer_.getWidth() != pw || frameBuffer_.getHeight() != ph) {
         frameBuffer_ = juce::Image(juce::Image::ARGB, pw, ph, true, juce::SoftwareImageType());
+        frameDirty_ = true;
+    }
 
-    {
-        juce::Graphics fg(frameBuffer_);
-        fg.drawImageAt(chassisCache_, 0, 0);
-        fg.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
-
-        // Draw VFD inside frameBuffer so Kawase bloom bleeds seamlessly onto glass bezel
+    if (frameDirty_) {
         {
-            juce::Graphics::ScopedSaveState ss(fg);
-            fg.addTransform(juce::AffineTransform::translation(vfdRect_.getX(), vfdRect_.getY()));
-            vfd_.paint(fg);
+            juce::Graphics fg(frameBuffer_);
+            fg.drawImageAt(chassisCache_, 0, 0);
+            fg.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
+
+            // Draw VFD inside frameBuffer so Kawase bloom bleeds seamlessly onto glass bezel
+            {
+                juce::Graphics::ScopedSaveState ss(fg);
+                fg.addTransform(juce::AffineTransform::translation(vfdRect_.getX(), vfdRect_.getY()));
+                vfd_.paint(fg);
+            }
+
+            // Dynamic front-panel buttons
+            for (size_t i = 0u; i < buttons_.size(); ++i)
+                paintCap(fg, buttons_[i], static_cast<int>(i) == pressedButtonIdx_, static_cast<int>(i) == hoverButtonIdx_);
+
+            // Dynamic sliders
+            paintFader(fg, volSliderRect_, snap_.masterVol01);
+            paintFader(fg, dataSliderRect_, static_cast<float>(snap_.dataSlider7) / 127.0f);
+
+            // Dynamic wheels
+            if (keybedVisible_) {
+                paintWheel(fg, pitchWheelRect_, static_cast<float>(pitchBend14_) / 16383.0f, true);
+                paintWheel(fg, modWheelRect_, static_cast<float>(modWheel7_) / 127.0f, false);
+            }
+
+            // Floppy LED active core
+            if (snap_.romLoaded) {
+                fg.setColour(juce::Colour(0xff2c8c48));
+                fg.fillRect(floppyLedRect_);
+            }
+
+            // Bottom telemetry strip
+            paintStatusStrip(fg, nullptr);
         }
 
-        // Dynamic front-panel buttons
-        for (size_t i = 0u; i < buttons_.size(); ++i)
-            paintCap(fg, buttons_[i], static_cast<int>(i) == pressedButtonIdx_, static_cast<int>(i) == hoverButtonIdx_);
-
-        // Dynamic sliders
-        paintFader(fg, volSliderRect_, snap_.masterVol01);
-        paintFader(fg, dataSliderRect_, static_cast<float>(snap_.dataSlider7) / 127.0f);
-
-        // Dynamic wheels
-        if (keybedVisible_) {
-            paintWheel(fg, pitchWheelRect_, static_cast<float>(pitchBend14_) / 16383.0f, true);
-            paintWheel(fg, modWheelRect_, static_cast<float>(modWheel7_) / 127.0f, false);
+        // Separate emissive buffer for 4-pass additive Kawase bloom (SoftwareImageType)
+        auto& em = bloom_.prepareEmissive(pw, ph);
+        {
+            juce::Graphics eg(em);
+            const float sx = static_cast<float>(em.getWidth()) / static_cast<float>(kLogicalW);
+            const float sy = static_cast<float>(em.getHeight()) / static_cast<float>(lh);
+            eg.addTransform(juce::AffineTransform::scale(sx, sy));
+            paintEmissiveLayer(eg);
         }
-
-        // Floppy LED active core
-        if (snap_.romLoaded) {
-            fg.setColour(juce::Colour(0xff2c8c48));
-            fg.fillRect(floppyLedRect_);
-        }
-
-        // Bottom telemetry strip
-        paintStatusStrip(fg, nullptr);
+        bloom_.compositeAdditive(frameBuffer_, 0.50f);
+        frameDirty_ = false;
+        hasPaintedOnce_ = true;
     }
 
-    // Separate emissive buffer for 4-pass additive Kawase bloom (SoftwareImageType)
-    auto& em = bloom_.prepareEmissive(pw, ph);
-    {
-        juce::Graphics eg(em);
-        const float sx = static_cast<float>(em.getWidth()) / static_cast<float>(kLogicalW);
-        const float sy = static_cast<float>(em.getHeight()) / static_cast<float>(lh);
-        eg.addTransform(juce::AffineTransform::scale(sx, sy));
-        paintEmissiveLayer(eg);
-    }
-    bloom_.compositeAdditive(frameBuffer_, 0.50f);
-
+    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
     g.drawImage(frameBuffer_, 0.0f, 0.0f, static_cast<float>(kLogicalW), static_cast<float>(lh), 0, 0, pw, ph);
 }
 

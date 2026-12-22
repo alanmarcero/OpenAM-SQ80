@@ -607,6 +607,15 @@ void OpenAMSQ80Processor::loadMutatedPatch(float amount01) {
     currentRawPatch_ = sq80::packPatch(p);
     syncApvtsFromPatch(p);
     queuePatchToAudio(p, false);
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        rtLastEditBuf_ = currentRawPatch_;
+        standalone_.setPatch(p);
+        refreshFallbackVfdLocked();
+        publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+    }
+    if (lastSession_ != nullptr)
+        lastSession_->markDirty();
 }
 
 void OpenAMSQ80Processor::revertCurrentPatch() {
@@ -622,6 +631,20 @@ void OpenAMSQ80Processor::parameterChanged(const juce::String& paramID, float ne
     }
     if (paramID == "master_vol")
         return;
+    // SYNC and AM are hardware-mutually-exclusive; clear the partner APVTS param so processBlock never reverts it.
+    if (paramID == "mode_sync" && newValue > 0.5f) {
+        if (auto* am = apvts_.getParameter("mode_am"); am != nullptr && am->getValue() > 0.5f) {
+            suppressParamListener_.store(true, std::memory_order_release);
+            am->setValueNotifyingHost(0.0f);
+            suppressParamListener_.store(false, std::memory_order_release);
+        }
+    } else if (paramID == "mode_am" && newValue > 0.5f) {
+        if (auto* sync = apvts_.getParameter("mode_sync"); sync != nullptr && sync->getValue() > 0.5f) {
+            suppressParamListener_.store(true, std::memory_order_release);
+            sync->setValueNotifyingHost(0.0f);
+            suppressParamListener_.store(false, std::memory_order_release);
+        }
+    }
     apvtsDirty_.store(true, std::memory_order_release);
 }
 
@@ -655,7 +678,46 @@ bool OpenAMSQ80Processor::consumeBoardPatchChanged(sq80::Sq80Patch& outPatch) no
     return true;
 }
 
-void OpenAMSQ80Processor::sendUiButton(sq80::Sq80Button btn, bool pressed) noexcept {
+void OpenAMSQ80Processor::syncPendingMidiProgramMessageThread() {
+    const int pc = pendingMidiPcSlot_.exchange(-1, std::memory_order_acq_rel);
+    if (pc < 0)
+        return;
+    currentPatchIdx_ = pc;
+    std::lock_guard<std::mutex> lk(boardMutex_);
+    refreshFallbackVfdLocked();
+    publishSnapshot(romLoaded_.load(std::memory_order_acquire));
+}
+
+void OpenAMSQ80Processor::sendUiButton(sq80::Sq80Button btn, bool pressed) {
+    if (!romLoaded_.load(std::memory_order_acquire)) {
+        if (pressed) {
+            const int page = currentPatchIdx_ / 10;
+            switch (btn) {
+                case sq80::Sq80Button::SoftTop1: selectBankPatch(currentBankId_, page * 10 + 0); return;
+                case sq80::Sq80Button::SoftTop2: selectBankPatch(currentBankId_, page * 10 + 1); return;
+                case sq80::Sq80Button::SoftTop3: selectBankPatch(currentBankId_, page * 10 + 2); return;
+                case sq80::Sq80Button::SoftTop4: selectBankPatch(currentBankId_, page * 10 + 3); return;
+                case sq80::Sq80Button::SoftTop5: selectBankPatch(currentBankId_, page * 10 + 4); return;
+                case sq80::Sq80Button::SoftBot1: selectBankPatch(currentBankId_, page * 10 + 5); return;
+                case sq80::Sq80Button::SoftBot2: selectBankPatch(currentBankId_, page * 10 + 6); return;
+                case sq80::Sq80Button::SoftBot3: selectBankPatch(currentBankId_, page * 10 + 7); return;
+                case sq80::Sq80Button::SoftBot4: selectBankPatch(currentBankId_, page * 10 + 8); return;
+                case sq80::Sq80Button::SoftBot5: selectBankPatch(currentBankId_, page * 10 + 9); return;
+                case sq80::Sq80Button::Bank1:    selectBankPatch(currentBankId_, 0 * 10 + (currentPatchIdx_ % 10)); return;
+                case sq80::Sq80Button::Bank2:    selectBankPatch(currentBankId_, 1 * 10 + (currentPatchIdx_ % 10)); return;
+                case sq80::Sq80Button::Bank3:    selectBankPatch(currentBankId_, 2 * 10 + (currentPatchIdx_ % 10)); return;
+                case sq80::Sq80Button::Bank4:    selectBankPatch(currentBankId_, 3 * 10 + (currentPatchIdx_ % 10)); return;
+                case sq80::Sq80Button::Up:       stepPatch(+1); return;
+                case sq80::Sq80Button::Down:     stepPatch(-1); return;
+                case sq80::Sq80Button::Internal: selectBankPatch(findBank("sq80_alan_m") ? "sq80_alan_m" : "sq80_factory", 0); return;
+                case sq80::Sq80Button::CartA:    if (findBank("sq80_cart_a")) selectBankPatch("sq80_cart_a", 0); return;
+                case sq80::Sq80Button::CartB:    if (findBank("sq80_cart_b")) selectBankPatch("sq80_cart_b", 0); return;
+                case sq80::Sq80Button::Compare:  selectAbSlot(1 - activeAbSlot()); return;
+                default: break;
+            }
+        }
+        return;
+    }
     UiCmd cmd;
     cmd.type = UiCmd::Type::Button;
     cmd.a = static_cast<uint8_t>(btn);
@@ -989,6 +1051,7 @@ void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bo
             const int prog = msg.getProgramChangeNumber() % 40;
             rtPendingPc_ = false;
             rtCurrentSlot_ = prog;
+            pendingMidiPcSlot_.store(prog, std::memory_order_release);
             if (romReady) {
                 board_->sendMidiByte(static_cast<uint8_t>(0xC0 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
                 board_->sendMidiByte(static_cast<uint8_t>(prog));
@@ -996,6 +1059,10 @@ void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bo
             if (!romReady && rtFactoryPatchCount_ > 0) {
                 rtLastEditBuf_ = rtFactoryPatches_[static_cast<size_t>(prog % rtFactoryPatchCount_)];
                 standalone_.setPatch(sq80::unpackPatch(rtLastEditBuf_.data()));
+                if (!boardPatchDirty_.load(std::memory_order_acquire)) {
+                    rtBoardPatchCopy_ = rtLastEditBuf_;
+                    boardPatchDirty_.store(true, std::memory_order_release);
+                }
             }
             continue;
         }
@@ -1098,7 +1165,7 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     hwEngine_.setAuthenticDac(rt.authenticDac);
     hwEngine_.setTurboMidi(rt.turboMidi);
 
-    const float vol = (masterVolRaw_ != nullptr) ? masterVolRaw_->load(std::memory_order_relaxed) : 0.80f;
+    const float vol = (masterVolRaw_ != nullptr) ? std::clamp(midiCc_.valueFor(masterVolRaw_), 0.0f, 1.0f) : 0.80f;
     const float linGain = vol * vol * 1.45f;
     hwEngine_.setMasterGain(linGain);
     standalone_.setMasterGain(linGain);
@@ -1106,8 +1173,17 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     const int ds = pendingDataSlider_.exchange(-1, std::memory_order_acq_rel);
     if (ds >= 0) {
         rtDataSlider7_ = std::clamp(ds, 0, 127);
+        rtLastDataSliderCc7_ = rtDataSlider7_;
         if (romReady)
             board_->setDataSlider(static_cast<uint8_t>(rtDataSlider7_ << 1));
+    } else if (dataSliderRaw_ != nullptr) {
+        const int dsEff = std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(dataSliderRaw_))), 0, 127);
+        if (rtLastDataSliderCc7_ >= 0 && dsEff != rtLastDataSliderCc7_) {
+            rtDataSlider7_ = dsEff;
+            if (romReady)
+                board_->setDataSlider(static_cast<uint8_t>(rtDataSlider7_ << 1));
+        }
+        rtLastDataSliderCc7_ = dsEff;
     }
 
     drainUiCommandsRt(romReady);
@@ -1255,7 +1331,7 @@ void OpenAMSQ80Processor::publishSnapshot(bool romReady) noexcept {
     s.pitchBend14 = rtPitchBend14_;
     s.modWheel7 = rtModWheel7_;
     s.dataSlider7 = rtDataSlider7_;
-    s.masterVol01 = (masterVolRaw_ != nullptr) ? masterVolRaw_->load(std::memory_order_relaxed) : 0.80f;
+    s.masterVol01 = (masterVolRaw_ != nullptr) ? std::clamp(midiCc_.valueFor(masterVolRaw_), 0.0f, 1.0f) : 0.80f;
     s.currentPatchIdx = rtCurrentSlot_;
 
     if (romReady) {
@@ -1266,14 +1342,14 @@ void OpenAMSQ80Processor::publishSnapshot(bool romReady) noexcept {
         s.vfdCursorBlink = board_->kpc().cursorBlink();
         s.vfdRevision = board_->kpc().revision();
         s.voiceLevels = hwEngine_.voiceLevels();
-        s.peakL = hwEngine_.peakL();
-        s.peakR = hwEngine_.peakR();
+        s.peakL = limiter_.peakL();
+        s.peakR = limiter_.peakR();
         hwEngine_.copyScope(s.scope.data());
     }
     if (!romReady) {
         s.voiceLevels = standalone_.voiceLevels();
-        s.peakL = standalone_.peakL();
-        s.peakR = standalone_.peakR();
+        s.peakL = limiter_.peakL();
+        s.peakR = limiter_.peakR();
         standalone_.copyScope(s.scope.data());
         syncFallbackVfd(s);
     }

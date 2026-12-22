@@ -421,7 +421,7 @@ void Sq80EditorDeck::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void Sq80EditorDeck::mouseUp(const juce::MouseEvent&) {
+void Sq80EditorDeck::releaseAllInputs() {
     if (dragSlot_ >= 0) {
         endGestureFor(slots_[static_cast<size_t>(dragSlot_)].spec->id);
         dragSlot_ = -1;
@@ -436,7 +436,14 @@ void Sq80EditorDeck::mouseUp(const juce::MouseEvent&) {
     }
 }
 
+void Sq80EditorDeck::mouseUp(const juce::MouseEvent&) {
+    releaseAllInputs();
+}
+
 void Sq80EditorDeck::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (isPopupTrigger(e))
+        return;
+    releaseAllInputs();
     const int idx = hitTestSlot(e.position);
     if (idx < 0)
         return;
@@ -448,11 +455,14 @@ void Sq80EditorDeck::mouseDoubleClick(const juce::MouseEvent& e) {
 void Sq80EditorDeck::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
     if (!proc_.extendedSettings().scrollWheelEnabled || wheel.deltaY == 0.0f)
         return;
+    if (dragSlot_ >= 0 || dragEnvIdx_ >= 0)
+        return;
     const int idx = hitTestSlot(e.position);
     if (idx < 0)
         return;
     const auto& s = *slots_[static_cast<size_t>(idx)].spec;
     const int step = (wheel.deltaY > 0.0f) ? 1 : -1;
+    proc_.pushUndoSnapshot(s.id);
     setParamValue(s, s.get(snap_.patch) + step, true);
 }
 

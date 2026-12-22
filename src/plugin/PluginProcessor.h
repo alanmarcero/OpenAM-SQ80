@@ -104,7 +104,7 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     // UI -> Audio lock-free event pushers.
-    void sendUiButton(sq80::Sq80Button btn, bool pressed) noexcept;
+    void sendUiButton(sq80::Sq80Button btn, bool pressed);
     void sendUiNoteOn(int midiNote, int velocity) noexcept;
     void sendUiNoteOff(int midiNote) noexcept;
     void sendUiPolyAftertouch(int midiNote, int pressure) noexcept;
@@ -144,6 +144,7 @@ public:
     const UiSnapshot& readUiSnapshot() noexcept { return snapshotBuf_.read(); }
     bool isRomLoaded() const noexcept { return romLoaded_.load(std::memory_order_acquire); }
     bool consumeBoardPatchChanged(sq80::Sq80Patch& outPatch) noexcept;
+    void syncPendingMidiProgramMessageThread();
     void syncApvtsFromPatch(const sq80::Sq80Patch& p);
     void setShowcaseState(const sq80::Sq80Patch& p, uint64_t heldLo, uint64_t heldHi,
                           int bend14, int mod7, bool freezeScope);
@@ -268,6 +269,7 @@ private:
     std::atomic<bool> apvtsDirty_{false};
     std::atomic<bool> boardPatchDirty_{false};
     std::atomic<int> pendingDataSlider_{-1};
+    std::atomic<int> pendingMidiPcSlot_{-1};
 
     mutable std::mutex metaMutex_;
     juce::String savedRomPath_;
@@ -291,6 +293,7 @@ private:
     int rtPitchBend14_ = 8192;
     int rtModWheel7_ = 0;
     int rtDataSlider7_ = 64;
+    int rtLastDataSliderCc7_ = -1;
     int rtCurrentSlot_ = 0;
     int rtNrpnMsb_ = 127;
     int rtNrpnLsb_ = 127;
