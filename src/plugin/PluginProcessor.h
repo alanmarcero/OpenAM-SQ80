@@ -64,7 +64,7 @@ struct UiSnapshot {
 
     int currentBankIdx = 0;
     int currentPatchIdx = 0;
-    char patchName[8] = "BELTOM";
+    char patchName[8] = "BMANUS";
     char romVersion[40] = "NO ROM - SYNTH MODE";
     sq80::Sq80Patch patch = sq80::makeInitPatch();
     std::array<std::array<float, 128>, 3> oscWavePreview{};
@@ -223,6 +223,7 @@ private:
     void updateReportedLatency();
     const StoredBank* findBank(const juce::String& id) const noexcept;
     StoredBank* findBankMut(const juce::String& id) noexcept;
+    void seedInternalBankLocked(const StoredBank& bank, bool writeBoard) noexcept;
 
     ProcessorOptions opts_;
     juce::AudioProcessorValueTreeState apvts_;
@@ -252,7 +253,7 @@ private:
     std::atomic<float>* dataSliderRaw_ = nullptr;
 
     std::vector<StoredBank> banks_;
-    juce::String currentBankId_{"sq80_factory"};
+    juce::String currentBankId_{"sq80_alan_m"};
     int currentPatchIdx_ = 0;
     sq80::RawPatch currentRawPatch_{};
     std::vector<uint8_t> cartARaw_;

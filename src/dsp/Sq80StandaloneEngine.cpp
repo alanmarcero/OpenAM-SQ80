@@ -120,9 +120,70 @@ void Sq80StandaloneEngine::reset() noexcept {
     masterGainLeft_ = 0;
 }
 
+namespace {
+
+float fastTanhF(float x) noexcept {
+    const float a = std::abs(x);
+    if (a <= 2.5f) {
+        const float x2 = x * x;
+        return x * (135135.0f + x2 * (17325.0f + x2 * (378.0f + x2)))
+                 / (135135.0f + x2 * (62370.0f + x2 * (3150.0f + 28.0f * x2)));
+    }
+    if (a >= 9.0f)
+        return x > 0.0f ? 1.0f : -1.0f;
+    return std::tanh(x);
+}
+
+inline double exactExp2D(double x) noexcept {
+    return std::exp2(std::clamp(x, -20.0, 20.0));
+}
+
+const std::array<float, 64>& envTimeLut() noexcept {
+    static const std::array<float, 64> lut = [] {
+        std::array<float, 64> t{};
+        for (int i = 0; i < 64; ++i)
+            t[static_cast<size_t>(i)] = 0.008f * std::pow(1800.0f, static_cast<float>(i) / 63.0f);
+        return t;
+    }();
+    return lut;
+}
+
+const std::array<float, 64>& dcaGainLut() noexcept {
+    static const std::array<float, 64> lut = [] {
+        static constexpr int kKnots[9] = { 0, 8, 16, 24, 32, 40, 48, 56, 63 };
+        static constexpr float kDb[9] = { -80.0f, -24.21f, -22.16f, -20.50f, -17.37f, -13.43f, -8.51f, -3.06f, 0.0f };
+        std::array<float, 64> g{};
+        g[0] = 0.0f;
+        for (int i = 1; i < 64; ++i) {
+            float db = 0.0f;
+            for (int k = 0; k < 8; ++k) {
+                if (i >= kKnots[k] && i <= kKnots[k + 1]) {
+                    const float f = static_cast<float>(i - kKnots[k]) / static_cast<float>(kKnots[k + 1] - kKnots[k]);
+                    db = kDb[k] + f * (kDb[k + 1] - kDb[k]);
+                    break;
+                }
+            }
+            g[static_cast<size_t>(i)] = std::pow(10.0f, db * 0.05f);
+        }
+        return g;
+    }();
+    return lut;
+}
+
+const std::array<float, 64>& lfoFreqLut() noexcept {
+    static const std::array<float, 64> lut = [] {
+        std::array<float, 64> t{};
+        for (int i = 0; i < 64; ++i)
+            t[static_cast<size_t>(i)] = 0.10f + (18.68f * static_cast<float>(i) / 63.0f);
+        return t;
+    }();
+    return lut;
+}
+
+} // namespace
+
 float Sq80StandaloneEngine::timeToSec(uint8_t t0To63) noexcept {
-    const float n = static_cast<float>(std::min<int>(t0To63, 63)) / 63.0f;
-    return 0.002f * std::pow(4000.0f, n);
+    return envTimeLut()[static_cast<size_t>(std::min<int>(t0To63, 63))];
 }
 
 float Sq80StandaloneEngine::stepEnv(EnvState& e, const Sq80Env& spec, float dt, bool gate, bool unipolar) noexcept {
@@ -157,8 +218,8 @@ float Sq80StandaloneEngine::stepEnv(EnvState& e, const Sq80Env& spec, float dt, 
     return e.value;
 }
 
-float Sq80StandaloneEngine::stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, uint32_t& rng) noexcept {
-    const float hz = 0.12f * std::pow(200.0f, static_cast<float>(spec.freq & 0x3Fu) / 63.0f);
+float Sq80StandaloneEngine::stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, uint32_t& rng, float modVal) noexcept {
+    const float hz = lfoFreqLut()[static_cast<size_t>(spec.freq & 0x3Fu)];
     l.phase += hz * dt;
     if (l.phase >= 1.0f) {
         l.phase -= std::floor(l.phase);
@@ -168,7 +229,8 @@ float Sq80StandaloneEngine::stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, 
     l.delayEnv = std::min(1.0f, l.delayEnv + dt / delaySec);
     const float l1 = static_cast<float>(spec.l1 & 0x3Fu);
     const float l2 = static_cast<float>(spec.l2 & 0x3Fu);
-    const float depth = (l1 + l.delayEnv * (l2 - l1)) / 63.0f;
+    const float blend = ((spec.modSrc & 0x0Fu) < 15u) ? std::clamp(modVal, 0.0f, 1.0f) : l.delayEnv;
+    const float depth = (l1 + blend * (l2 - l1)) / 63.0f;
     float w = 0.0f;
     if (spec.wave == 0u) w = 1.0f - 4.0f * std::abs(l.phase - 0.5f);
     if (spec.wave == 1u) w = 2.0f * l.phase - 1.0f;
@@ -303,7 +365,8 @@ void Sq80StandaloneEngine::allSoundOff() noexcept {
 void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples) noexcept {
     if (numSamples <= 0 || outL == nullptr || outR == nullptr)
         return;
-    const float dt = 1.0f / static_cast<float>(sampleRate_);
+    const double invSr = 1.0 / sampleRate_;
+    const float dt = static_cast<float>(invSr);
     float blkPeakL = 0.0f;
     float blkPeakR = 0.0f;
     std::array<float, kNumVoices> blkVoicePeak{};
@@ -326,19 +389,23 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
             }
 
             float lfoVal[3]{};
-            for (size_t l = 0u; l < 3u; ++l)
-                lfoVal[l] = stepLfo(v.lfo[l], patch_.lfo[l], dt, rng_);
+            for (size_t l = 0u; l < 3u; ++l) {
+                const float lMod = evalMod(v, patch_.lfo[l].modSrc, envVal, lfoVal);
+                lfoVal[l] = stepLfo(v.lfo[l], patch_.lfo[l], dt, rng_, lMod);
+            }
 
             float oscOut[3]{};
             for (size_t oi = 0u; oi < 3u; ++oi) {
                 const Sq80Osc& os = patch_.osc[oi];
-                const float m1 = evalMod(v, os.mod1Src, envVal, lfoVal) * (float(os.mod1Amt) / 63.0f) * 2.0f;
-                const float m2 = evalMod(v, os.mod2Src, envVal, lfoVal) * (float(os.mod2Amt) / 63.0f) * 2.0f;
+                const float m1Scale = ((os.mod1Src & 0x0Fu) <= 2u) ? 15.3f : 30.7f;
+                const float m2Scale = ((os.mod2Src & 0x0Fu) <= 2u) ? 15.3f : 30.7f;
+                const float m1 = evalMod(v, os.mod1Src, envVal, lfoVal) * (float(os.mod1Amt) / 63.0f) * m1Scale;
+                const float m2 = evalMod(v, os.mod2Src, envVal, lfoVal) * (float(os.mod2Amt) / 63.0f) * m2Scale;
                 const double semi = double(v.note) + double(os.oct) * 12.0 + double(os.semi)
                                   + (double(os.fine) / 32.0) + double(pitchBend_) * 2.0 + double(m1 + m2);
-                const double hz = 440.0 * std::pow(2.0, (semi - 69.0) / 12.0);
+                const double hz = 440.0 * exactExp2D((semi - 69.0) * (1.0 / 12.0));
                 const double prevPh = v.oscPhase[oi];
-                v.oscPhase[oi] += hz / sampleRate_;
+                v.oscPhase[oi] += hz * invSr;
                 if (patch_.sync && oi == 0u && std::floor(v.oscPhase[0]) > std::floor(prevPh))
                     v.oscPhase[1] = 0.0;
                 if (v.oscPhase[oi] >= 1.0)
@@ -348,19 +415,22 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
                     continue;
                 const float dm1 = evalMod(v, os.dcaMod1Src, envVal, lfoVal) * (float(os.dcaMod1Amt) / 63.0f);
                 const float dm2 = evalMod(v, os.dcaMod2Src, envVal, lfoVal) * (float(os.dcaMod2Amt) / 63.0f);
-                const float lvl = std::clamp(float(os.dcaLevel) / 63.0f + dm1 + dm2, 0.0f, 1.0f);
+                const float baseLvl = dcaGainLut()[static_cast<size_t>(std::clamp<int>(os.dcaLevel, 0, 63))];
+                const float lvl = std::clamp(baseLvl + dm1 + dm2, 0.0f, 1.0f);
                 oscOut[oi] = sampleTable(os.wave, v.oscPhase[oi]) * lvl;
             }
             if (patch_.am)
                 oscOut[1] *= 0.5f * (oscOut[0] + 1.0f);
 
             const float mix = (oscOut[0] + oscOut[1] + oscOut[2]) * 0.55f;
-            const float fm1 = evalMod(v, patch_.vcfMod1Src, envVal, lfoVal) * (float(patch_.vcfMod1Amt) / 63.0f) * 0.55f;
-            const float fm2 = evalMod(v, patch_.vcfMod2Src, envVal, lfoVal) * (float(patch_.vcfMod2Amt) / 63.0f) * 0.55f;
-            const float kbd = ((float(v.note) - 60.0f) / 60.0f) * (float(patch_.vcfKbd) / 63.0f) * 0.35f;
+            const float fm1 = evalMod(v, patch_.vcfMod1Src, envVal, lfoVal) * (float(patch_.vcfMod1Amt) / 63.0f) * 0.486f;
+            const float fm2 = evalMod(v, patch_.vcfMod2Src, envVal, lfoVal) * (float(patch_.vcfMod2Amt) / 63.0f) * 0.486f;
+            // Match authentic OS v1.80 MIDI-0 keytrack anchor: delta_dac8 = note * vcfKbd / 32.
+            const float kbd = (float(v.note) * float(patch_.vcfKbd)) / (32.0f * 255.0f);
             const float cutNorm = std::clamp(float(patch_.vcfFreq) / 127.0f + fm1 + fm2 + kbd, 0.0f, 1.0f);
-            const float resNorm = std::clamp((float(patch_.vcfQ) / 31.0f) * 0.92f, 0.0f, 0.96f);
-            const float vcaNorm = std::clamp(envVal[3] * (float(patch_.dca4ModAmt) / 63.0f), 0.0f, 1.0f);
+            const float resNorm = std::clamp((float(patch_.vcfQ) / 31.0f) * 0.55f, 0.0f, 0.96f);
+            const float env4Norm = std::clamp(envVal[3] * (float(patch_.dca4ModAmt) / 63.0f), 0.0f, 1.0f);
+            const float vcaNorm = env4Norm * env4Norm;
             const float panMod = evalMod(v, patch_.panModSrc, envVal, lfoVal) * (float(patch_.panModAmt) / 63.0f) * 0.5f;
             const float panNorm = std::clamp(float(patch_.pan) / 15.0f + panMod, 0.0f, 1.0f);
 
@@ -387,8 +457,8 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
         if (masterGainLeft_ > 0)
             masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
 
-        const float yL = std::tanh(sumL * 0.65f * masterGainCur_) * 0.95f;
-        const float yR = std::tanh(sumR * 0.65f * masterGainCur_) * 0.95f;
+        const float yL = fastTanhF(sumL * 0.65f * masterGainCur_) * 0.95f;
+        const float yR = fastTanhF(sumR * 0.65f * masterGainCur_) * 0.95f;
         outL[i] = yL;
         outR[i] = yR;
         blkPeakL = std::max(blkPeakL, std::abs(yL));

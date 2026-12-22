@@ -50,9 +50,26 @@ int main() {
         auto proc = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
         proc->prepareToPlay(48000.0, 256);
 
-        // 1. ROM auto-discovery suppressed and PostFx bypassed by default.
+        // 1. ROM auto-discovery suppressed, Alan M Bank A is default, Factory remains accessible, PostFx bypassed.
         check(!proc->isRomLoaded(), "ROM should remain unloaded when disableRomAutoDiscovery is true");
         check(!proc->extendedSettings().rt.postFx.enabled, "PostFxRack must be bypassed by default");
+        check(proc->currentBankId() == "sq80_alan_m", "Startup default bank is Alan M Bank A (sq80_alan_m)");
+        check(proc->getNumPrograms() == 40, "Alan M Bank A has 40 programs");
+        {
+            const auto& pmBanks = proc->patchManager().banks();
+            check(pmBanks.size() >= 2u && pmBanks[0].id == "sq80_alan_m" && pmBanks[1].id == "sq80_factory",
+                  "PatchBankManager lists Alan M Bank A first and INT Factory v1.80 second");
+            proc->selectBankPatch("sq80_factory", 0);
+            check(proc->currentBankId() == "sq80_factory" && proc->getProgramName(0) == "BELTOM",
+                  "INT Factory v1.80 remains selectable via PatchBankManager");
+            juce::MemoryBlock facState;
+            proc->getStateInformation(facState);
+            proc->selectBankPatch("sq80_alan_m", 0);
+            check(proc->currentBankId() == "sq80_alan_m", "Can switch back to Alan M Bank A");
+            proc->setStateInformation(facState.getData(), static_cast<int>(facState.getSize()));
+            check(proc->currentBankId() == "sq80_factory", "setStateInformation restores selected bank ID");
+            proc->selectBankPatch("sq80_alan_m", 0);
+        }
 
         // 2. Standalone fallback produces tuned non-silent audio on note-on without ROMs.
         {

@@ -100,6 +100,7 @@ if(OPENAM_SQ80_BUILD_PLUGIN OR OPENAM_SQ80_BUILD_SHOT)
         fonts/Jost-Bold.ttf
         fonts/Jost-SemiBold.ttf
         fonts/Jost-Medium.ttf
+        presets/Alan_M_SQ80_Bank_A.syx
         presets/sq80_factory_v180.syx
     )
 

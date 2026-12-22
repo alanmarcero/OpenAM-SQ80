@@ -52,7 +52,19 @@ int main() {
     const auto decDs = sq80::decodeSysex(ds.data(), ds.size());
     check(decDs.kind == sq80::SysexKind::DataSlider && decDs.value == 99u, "Data slider SysEx");
 
-    // 3. Factory v1.80 40-patch bank file (8,166 bytes).
+    // 3. Bundled Alan M Bank A + Factory v1.80 40-patch bank files (8,166 bytes each).
+    const auto alanMPath = std::filesystem::path(SQ80_PRESETS_DIR) / "Alan_M_SQ80_Bank_A.syx";
+    if (std::filesystem::exists(alanMPath)) {
+        std::ifstream in(alanMPath, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        check(bytes.size() == sq80::kBankSysexSize, "Alan M bank file is 8,166 bytes");
+        const auto patches = sq80::extractPatchesFromSysexBuffer(bytes.data(), bytes.size());
+        check(patches.size() == 40u, "Alan M bank contains 40 patches");
+        for (const auto& p : patches) {
+            const auto rt = sq80::packPatch(sq80::unpackPatch(p.data()));
+            check(rt == p, "Alan M patch round-trips identically");
+        }
+    }
     const auto bankPath = std::filesystem::path(SQ80_PRESETS_DIR) / "sq80_factory_v180.syx";
     if (std::filesystem::exists(bankPath)) {
         std::ifstream in(bankPath, std::ios::binary);
