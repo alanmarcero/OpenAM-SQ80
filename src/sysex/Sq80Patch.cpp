@@ -36,7 +36,7 @@ const std::array<const char*, 4> kLfoWaveNames = {{"TRI", "SAW", "SQR", "NOI"}};
 namespace {
 
 int8_t decodeSignedShifted(uint8_t b) noexcept {
-    // Ensoniq stores -63..+63 in bits 7..1 as two's complement shifted left by 1.
+    // SQ-80 stores -63..+63 in bits 7..1 as two's complement shifted left by 1.
     const int v = static_cast<int>(static_cast<int8_t>(b)) >> 1;
     return static_cast<int8_t>(std::clamp(v, -63, 63));
 }

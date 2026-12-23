@@ -1,4 +1,4 @@
-# OpenAM-SQ80: Hardware-Level 1987 Ensoniq SQ-80 Cross-Wave Synthesizer Emulator
+# OpenAM-SQ80: Hardware-Level 1987 SQ-80 Cross-Wave Synthesizer Emulator
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -255,6 +255,9 @@ if(OPENAM_SQ80_BUILD_PLUGIN OR OPENAM_SQ80_BUILD_SHOT)
             $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags
         )
+        if(MSVC)
+            target_link_options(OpenAMSQ80Shot PRIVATE /STACK:16777216)
+        endif()
     endif()
 
     if(OPENAM_SQ80_BUILD_TESTS AND OPENAM_SQ80_BUILD_PLUGIN)
@@ -273,6 +276,9 @@ if(OPENAM_SQ80_BUILD_PLUGIN OR OPENAM_SQ80_BUILD_SHOT)
             $<$<PLATFORM_ID:Linux>:atomic>
             juce::juce_recommended_config_flags
         )
+        if(MSVC)
+            target_link_options(test_sq80_ui PRIVATE /STACK:16777216)
+        endif()
         add_test(NAME test_sq80_ui COMMAND test_sq80_ui --norom)
     endif()
 endif()

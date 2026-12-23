@@ -1,7 +1,7 @@
 # OpenAM-SQ80 Hardware Architecture
 
 OpenAM-SQ80 emulates the digital mainboard and analog Curtis CEM3379 voice path of the
-1987 Ensoniq SQ-80 8-voice, 8-track multitimbral Cross-Wave synthesizer inside the pure
+1987 SQ-80 8-voice, 8-track multitimbral Cross-Wave synthesizer inside the pure
 C++20 static library `sq80_core` (zero JUCE dependency).
 
 ## Clocks (Verified Against OS v1.80)

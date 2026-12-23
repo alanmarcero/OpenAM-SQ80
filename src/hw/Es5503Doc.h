@@ -7,7 +7,7 @@
 
 namespace sq80 {
 
-// Ensoniq ES5503 DOC (Digital Oscillator Chip) with 32 oscillators (24 active on SQ-80),
+// ES5503 DOC (Digital Oscillator Chip) with 32 oscillators (24 active on SQ-80),
 // 256 KB SQ-80 wave-ROM addressing (A17 = previous osc's CA3, A16 = own BS), and 8-ch ADC.
 class Es5503Doc {
 public:

@@ -108,6 +108,7 @@ void OpenAMSQ80Processor::initAfterConstruction() {
     }
     masterVolRaw_ = apvts_.getRawParameterValue("master_vol");
     dataSliderRaw_ = apvts_.getRawParameterValue("data_slider");
+    unisonRefs_.bind(apvts_);
     apvts_.addParameterListener("master_vol", this);
     apvts_.addParameterListener("data_slider", this);
 
@@ -799,12 +800,16 @@ void OpenAMSQ80Processor::prepareToPlay(double sampleRate, int) {
     std::lock_guard<std::mutex> lk(boardMutex_);
     hwEngine_.prepare(sampleRate_);
     standalone_.prepare(sampleRate_);
+    analogUnison_.prepare(sampleRate_);
     postFx_.prepare(sampleRate_);
     limiter_.prepare(sampleRate_);
     midiOutFramer_.reset();
 }
 
-void OpenAMSQ80Processor::releaseResources() {}
+void OpenAMSQ80Processor::releaseResources() {
+    std::lock_guard<std::mutex> lk(boardMutex_);
+    analogUnison_.reset();
+}
 
 bool OpenAMSQ80Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
@@ -917,6 +922,7 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                 rtHeldLo_ = 0u;
                 rtHeldHi_ = 0u;
                 standalone_.allSoundOff();
+                analogUnison_.reset();
                 if (romReady) {
                     for (int ch = 0; ch < 16; ++ch) {
                         board_->sendMidiByte(static_cast<uint8_t>(0xB0 | ch));
@@ -1101,6 +1107,8 @@ void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bo
                 rtHeldLo_ = 0u;
                 rtHeldHi_ = 0u;
                 standalone_.allNotesOff();
+                if (cc == 120)
+                    analogUnison_.reset();
             }
             handleNrpnRt(cc, val, romReady);
             if (romReady) {
@@ -1210,6 +1218,8 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         hwEngine_.renderBlock(*board_, outL, outR, numSamples);
     if (!romReady)
         standalone_.renderBlock(outL, outR, numSamples);
+
+    analogUnison_.process(outL, outR, numSamples, unisonRefs_.read());
 
     if (rt.postFx.enabled) {
         double bpm = 120.0;
@@ -1553,6 +1563,7 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
         tree.removeChild(tree.getChildWithName("OpenAMExtendedSettings"), nullptr);
         tree.removeChild(tree.getChildWithName("OpenAMAbCompare"), nullptr);
         apvts_.replaceState(tree);
+        suite::resetMissingUnisonParams(apvts_, xml.get());
         midiCc_.restoreState(tree);
     }
     suppressParamListener_.store(false, std::memory_order_release);

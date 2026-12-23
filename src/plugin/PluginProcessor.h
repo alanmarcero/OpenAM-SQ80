@@ -7,6 +7,8 @@
 #include "hw/Sq80Rom.h"
 #include "plugin/Sq80Params.h"
 #include "suite/AbSlots.h"
+#include "suite/AnalogUnisonEnsemble.h"
+#include "suite/AnalogUnisonStrip.h"
 #include "suite/ExtendedSettings.h"
 #include "suite/ExtendedSettingsDialog.h"
 #include "suite/LastSessionState.h"
@@ -239,6 +241,8 @@ private:
     std::unique_ptr<sq80::Sq80Board> board_;
     sq80::Sq80Engine hwEngine_;
     sq80::Sq80StandaloneEngine standalone_;
+    suite::AnalogUnisonEnsemble analogUnison_;
+    suite::AnalogUnisonParamRefs unisonRefs_;
     suite::PostFxRack postFx_;
     suite::SafetyLimiter limiter_;
     suite::MidiOutFramer<16384> midiOutFramer_;

@@ -69,7 +69,7 @@ enum class Sq80Button : uint8_t {
     SplitLayer = 50
 };
 
-// Full 1987 Ensoniq SQ-80 digital mainboard: MC68B09E @ 2 MHz, ES5503 DOC @ 8 MHz,
+// Full 1987 SQ-80 digital mainboard: MC68B09E @ 2 MHz, ES5503 DOC @ 8 MHz,
 // MC68681 DUART @ 4 MHz, AD7524 CV_MUX, WD1772 FDC stub, 8 KB OSRAM, 8 KB DOSRAM,
 // 64 KB banked SEQRAM, cartridge slot, and KPC/VFD HLE.
 class Sq80Board {

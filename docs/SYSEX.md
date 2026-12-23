@@ -1,6 +1,6 @@
 # OpenAM-SQ80 SysEx & 102-Byte Patch Format
 
-All Ensoniq ESQ-1 / SQ-80 SysEx frames use LSN-first nibblization (`byte & 0x0F`, then `(byte >> 4) & 0x0F`)
+All ESQ-1 / SQ-80 SysEx frames use LSN-first nibblization (`byte & 0x0F`, then `(byte >> 4) & 0x0F`)
 with **no checksum**:
 
 ```text

@@ -84,6 +84,43 @@ void drawSectionTitle(juce::Graphics& g, float x, float y, const char* title) {
     g.drawText(title, static_cast<int>(x + 9.0f), static_cast<int>(y - 1.0f), 110, 16, juce::Justification::centredLeft);
 }
 
+suite::AnalogUnisonStrip::Theme makeSq80UnisonTheme() {
+    suite::AnalogUnisonStrip::Theme t;
+    t.layout = suite::AnalogUnisonStrip::LayoutKind::WideStrip;
+    t.controlKind = suite::AnalogUnisonStrip::ControlKind::HorizontalFader;
+    t.drawWell = true;
+    t.roundLed = false;
+    t.cornerRadius = 2.2f;
+
+    t.wellTop = juce::Colour(0xff2b2e2e);
+    t.wellBot = juce::Colour(0xff1e2020);
+    t.wellBorder = juce::Colour(0x52d0d1cb);
+    t.ruleCol = kCrimsonHi;
+    t.headerInk = kLegendInk;
+    t.labelInk = kLightGrey;
+    t.valueInk = kVfdCyan;
+
+    t.btnOffTop = kTaupe;
+    t.btnOffBot = kTaupeLo;
+    t.btnOnTop = kCrimsonHi;
+    t.btnOnBot = kCrimsonLo;
+    t.analogOnTop = kCyanHi;
+    t.analogOnBot = kCyanLo;
+    t.btnInkDark = juce::Colour(0xff0d1113);
+    t.btnInkLight = kLegendInk;
+
+    t.ledOff = juce::Colour(0xff381212);
+    t.ledOn = juce::Colour(0xffff3830);
+    t.ledCore = juce::Colour(0xffffe6e4);
+
+    t.slotBg = juce::Colour(0xff070809);
+    t.trackFill = kCyanHi;
+    t.capTop = juce::Colour(0xff333638);
+    t.capBot = juce::Colour(0xff141617);
+    t.capAccent = kLegendInk;
+    return t;
+}
+
 } // namespace
 
 Sq80Panel::Sq80Panel(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb)
@@ -93,12 +130,25 @@ Sq80Panel::Sq80Panel(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb)
           [this](int note, int vel) { proc_.sendUiNoteOn(note, vel); },
           [this](int note) { proc_.sendUiNoteOff(note); },
           [this](int note, int press) { proc_.sendUiPolyAftertouch(note, press); }
-      }) {
+      }),
+      unisonStrip_(proc.apvts(), makeSq80UnisonTheme()) {
     setOpaque(true);
     setWantsKeyboardFocus(false);
     vfd_.setVisible(false);
     addChildComponent(vfd_);
     addAndMakeVisible(keybed_);
+    unisonStrip_.fontProvider = [](float h, bool mono) {
+        return mono
+            ? Sq80Fonts::make(Sq80Fonts::mono(), h)
+            : Sq80Fonts::make(Sq80Fonts::archivoCondBoldItalic(), h + 0.4f, 0.02f);
+    };
+    unisonStrip_.onParamContextMenu = [this](const juce::String& pid, juce::Component& anchor, const juce::MouseEvent&) {
+        if (cb_.onShowParamMenu)
+            cb_.onShowParamMenu(pid.toRawUTF8(), anchor.localAreaToGlobal(anchor.getLocalBounds()));
+    };
+    unisonStrip_.onUndoCheckpoint = [this](const char* lbl) { proc_.pushUndoSnapshot(lbl); };
+    addAndMakeVisible(unisonStrip_);
+    unisonStrip_.syncFromProcessor();
     buildGeometry();
 }
 
@@ -117,9 +167,11 @@ void Sq80Panel::buildGeometry() {
     volSliderRect_ = {312.0f, 92.0f, 20.0f, 138.0f};
     dataSliderRect_ = {490.0f, 102.0f, 20.0f, 128.0f};
     vfdRect_ = {538.0f, 115.0f, 346.0f, 76.0f};
+    unisonRect_ = {538.0f, 227.0f, 418.0f, 48.0f};
     cartSlotRect_ = {1362.0f, 132.0f, 44.0f, 50.0f};
 
     vfd_.setBounds(vfdRect_.toNearestInt());
+    unisonStrip_.setBounds(unisonRect_.toNearestInt());
 
     constexpr float kBw = 24.0f;
     constexpr float kBh = 13.0f;
@@ -206,6 +258,7 @@ void Sq80Panel::buildGeometry() {
 
 void Sq80Panel::resized() {
     const float stripY = static_cast<float>(currentLogicalH() - kStripH);
+    unisonStrip_.setBounds(unisonRect_.toNearestInt());
     keybed_.setVisible(keybedVisible_);
     if (keybedVisible_)
         keybed_.setBounds(188, 330, 1232, 178);
@@ -227,6 +280,8 @@ void Sq80Panel::setKeybedVisible(bool visible) {
 }
 
 void Sq80Panel::setSnapshot(const sq80_plugin::UiSnapshot& snap) {
+    unisonStrip_.setScrollWheelEnabled(proc_.extendedSettings().scrollWheelEnabled);
+    unisonStrip_.syncFromProcessor();
     const int nextPitch = (dragTarget_ != DragTarget::PitchWheel) ? snap.pitchBend14 : pitchBend14_;
     const int nextMod = (dragTarget_ != DragTarget::ModWheel) ? snap.modWheel7 : modWheel7_;
 
@@ -294,6 +349,7 @@ void Sq80Panel::setBlinkPhase(bool phaseOn) {
 }
 
 void Sq80Panel::releaseAllInputs() {
+    unisonStrip_.cancelActiveGesture();
     keybed_.releaseMouseNote();
     if (pressedButtonIdx_ >= 0 && pressedButtonIdx_ < static_cast<int>(buttons_.size()))
         proc_.sendUiButton(buttons_[static_cast<size_t>(pressedButtonIdx_)].id, false);
@@ -587,15 +643,11 @@ void Sq80Panel::paintSq80Wordmark(juce::Graphics& g, juce::Rectangle<float> r) c
 #endif
 }
 
-void Sq80Panel::paintEnsoniqLipBadge(juce::Graphics& g, juce::Rectangle<float> r) const {
+void Sq80Panel::paintOpenAmLipBadge(juce::Graphics& g, juce::Rectangle<float> r) const {
     g.setColour(kLogoInk.withAlpha(0.92f));
     g.drawRoundedRectangle(r, 4.0f, 1.6f);
-    g.setFont(Sq80Fonts::make(Sq80Fonts::jostBold(), 19.0f, 0.06f));
-#if OPENAM_SQ80_TRADEMARK_FREE
-    g.drawText("openam", r.translated(0.0f, -1.0f), juce::Justification::centred);
-#else
-    g.drawText("ensoniq", r.translated(0.0f, -1.0f), juce::Justification::centred);
-#endif
+    g.setFont(Sq80Fonts::make(Sq80Fonts::jostBold(), 18.0f, 0.08f));
+    g.drawText("OPENAM", r.translated(0.0f, -0.5f), juce::Justification::centred);
 }
 
 void Sq80Panel::paintEnvelopeDiagram(juce::Graphics& g, juce::Rectangle<float> r) const {
@@ -1023,7 +1075,7 @@ void Sq80Panel::paintStaticChassis(juce::Graphics& g) const {
                static_cast<int>(cartSlotRect_.getBottom() + 4.0f),
                static_cast<int>(cartSlotRect_.getWidth() + 20.0f), 10, juce::Justification::centred);
 
-    // Lower matte-black lip above keybed with outlined ensoniq badge
+    // Lower matte-black lip above keybed with outlined OPENAM badge
     const juce::Rectangle<float> lip(182.0f, 288.0f, 1258.0f, 42.0f);
     juce::ColourGradient lipGrad(juce::Colour(0xff202223), lip.getX(), lip.getY(),
                                  juce::Colour(0xff131415), lip.getX(), lip.getBottom(), false);
@@ -1032,7 +1084,7 @@ void Sq80Panel::paintStaticChassis(juce::Graphics& g) const {
     g.setColour(juce::Colour(0x1effffff));
     g.drawLine(lip.getX(), lip.getY() + 0.5f, lip.getRight(), lip.getY() + 0.5f, 0.8f);
     drawScrew(g, 206.0f, 309.0f, 4.0f);
-    paintEnsoniqLipBadge(g, {222.0f, 297.0f, 114.0f, 24.0f});
+    paintOpenAmLipBadge(g, {222.0f, 297.0f, 114.0f, 24.0f});
 
     // Red felt dust strip directly above keys
     if (keybedVisible_) {
@@ -1382,10 +1434,13 @@ juce::String Sq80Panel::runGeometrySelfTest() {
             if (buttons_[i].rect.expanded(1.0f).intersects(buttons_[j].rect.expanded(1.0f)))
                 return "Button overlap between " + juce::String(static_cast<int>(i)) + " and " + juce::String(static_cast<int>(j));
         }
-        if (buttons_[i].rect.intersects(vfdRect_) || buttons_[i].rect.intersects(volSliderRect_)
+        if (buttons_[i].rect.intersects(vfdRect_) || buttons_[i].rect.intersects(unisonRect_)
+            || buttons_[i].rect.intersects(volSliderRect_)
             || buttons_[i].rect.intersects(dataSliderRect_) || buttons_[i].rect.intersects(cartSlotRect_))
-            return "Button " + juce::String(static_cast<int>(i)) + " overlaps VFD/slider/cart";
+            return "Button " + juce::String(static_cast<int>(i)) + " overlaps VFD/unison/slider/cart";
     }
+    if (!faceplateRect_.contains(unisonRect_) || unisonRect_.intersects(vfdRect_))
+        return "Unison strip outside faceplate or overlaps VFD";
 
     if (hitTestButton(buttons_[0].rect.getCentre()) != 0)
         return "Hit test failed for button 0";

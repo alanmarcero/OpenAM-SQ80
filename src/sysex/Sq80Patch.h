@@ -110,7 +110,7 @@ Sq80Patch unpackPatch(const uint8_t raw[kPatchSize]) noexcept;
 RawPatch packPatch(const Sq80Patch& p) noexcept;
 std::string patchName(const uint8_t raw[kPatchSize]);
 
-// Ensoniq SysEx F0 0F 02 <ch> <cmd> ... F7 (LSN-first nibblization, no checksum).
+// SQ-80 / ESQ-1 SysEx F0 0F 02 <ch> <cmd> ... F7 (LSN-first nibblization, no checksum).
 std::vector<uint8_t> encodeSingleSysex(const uint8_t raw[kPatchSize], uint8_t channel = 0u);
 std::vector<uint8_t> encodeBankSysex(const uint8_t raw[kBankRawSize], uint8_t channel = 0u);
 std::vector<uint8_t> encodeVirtualButtonSysex(uint8_t buttonCode, uint8_t channel = 0u);

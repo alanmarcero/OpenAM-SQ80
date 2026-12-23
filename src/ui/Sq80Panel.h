@@ -2,6 +2,7 @@
 #pragma once
 
 #include "plugin/PluginProcessor.h"
+#include "suite/AnalogUnisonStrip.h"
 #include "ui/BloomPass.h"
 #include "ui/Sq80Keybed.h"
 #include "ui/Sq80VfdDisplay.h"
@@ -13,7 +14,7 @@
 
 namespace sq80_ui {
 
-// Authentic 1987 Ensoniq SQ-80 hardware front panel: left disk tray, 3.5" floppy drive,
+// Authentic 1987 SQ-80 hardware front panel: left disk tray, 3.5" floppy drive,
 // twin Pitch/Mod wheel bay, recessed slate-grey 5-zone faceplate with all 51 verified
 // buttons, 2x40 14-segment VFD with 4-pass Kawase bloom, Envelope diagram, Program
 // Cartridge slot, 61-key poly-AT keybed, and compact studio telemetry strip.
@@ -79,7 +80,7 @@ private:
     void rebuildChassisCacheIfNeeded(double scale);
     void paintStaticChassis(juce::Graphics& g) const;
     void paintSq80Wordmark(juce::Graphics& g, juce::Rectangle<float> r) const;
-    void paintEnsoniqLipBadge(juce::Graphics& g, juce::Rectangle<float> r) const;
+    void paintOpenAmLipBadge(juce::Graphics& g, juce::Rectangle<float> r) const;
     void paintEnvelopeDiagram(juce::Graphics& g, juce::Rectangle<float> r) const;
     void paintVoiceRouting(juce::Graphics& g) const;
     void paintLeftCheek(juce::Graphics& g) const;
@@ -99,12 +100,14 @@ private:
     sq80_plugin::UiSnapshot snap_{};
     Sq80VfdDisplay vfd_;
     Sq80Keybed keybed_;
+    suite::AnalogUnisonStrip unisonStrip_;
     BloomPass bloom_;
 
     bool keybedVisible_ = true;
     std::vector<HwButtonDef> buttons_;
     juce::Rectangle<float> faceplateRect_;
     juce::Rectangle<float> vfdRect_;
+    juce::Rectangle<float> unisonRect_;
     juce::Rectangle<float> volSliderRect_;
     juce::Rectangle<float> dataSliderRect_;
     juce::Rectangle<float> pitchWheelRect_;

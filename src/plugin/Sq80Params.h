@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "suite/AnalogUnisonStrip.h"
 #include "sysex/Sq80Patch.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
@@ -144,6 +145,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.80f));
     layout.add(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{"data_slider", 1}, "Data Entry", 0, 127, 64));
+    layout.add(suite::createAnalogUnisonParamGroup());
     return layout;
 }
 

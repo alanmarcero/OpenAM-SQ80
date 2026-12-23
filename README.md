@@ -1,12 +1,12 @@
 # OpenAM-SQ80
 
-Hardware-level, clean-room cross-platform emulator of the **1987 Ensoniq SQ-80** 8-voice, 8-track multitimbral Cross-Wave hybrid synthesizer, built with C++20 and JUCE 8.
+Hardware-level, clean-room cross-platform emulator of the **1987 SQ-80** 8-voice, 8-track multitimbral Cross-Wave hybrid synthesizer, built with C++20 and JUCE 8.
 
 - **Windows x64:** VST3, CLAP, Standalone
 - **macOS Universal (`arm64` + `x86_64`, macOS 11.0+):** VST3, AU, CLAP, Standalone, PKG installer
 - **Linux x64:** VST3, LV2, CLAP, Standalone (`.zip` archive)
 
-> **Unofficial preservation notice:** OpenAM-SQ80 is an independent, clean-room, open-source preservation project and is not affiliated with, endorsed by, or sponsored by Ensoniq Corp. or Creative Technology Ltd. All product names, trademarks, and original firmware/waveform ROM copyrights remain the property of their respective owners. **No proprietary ROM images are distributed in this repository**; supply your own legally obtained SQ-80 ROM dumps. Build with `-DOPENAM_SQ80_TRADEMARK_FREE=ON` to replace third-party faceplate wordmarks with `OA|80` / `openam`.
+> **Unofficial preservation notice:** OpenAM-SQ80 is an independent, clean-room, open-source preservation project. **No proprietary ROM images are distributed in this repository**; supply your own legally obtained SQ-80 ROM dumps.
 
 ## Screenshots
 
@@ -19,12 +19,12 @@ Hardware-level, clean-room cross-platform emulator of the **1987 Ensoniq SQ-80**
 ## Architecture Highlights
 
 - **Motorola MC68B09E (`2.000 MHz`):** Clean-room, zero-JUCE CPU core (`src/hw/Cpu6809e.h/.cpp`) covering Page 1/2/3 opcodes, indexed indirect & PCR addressing, `MUL`, `DAA`, `SEX`, `ABX`, `PSHS/PULS/PSHU/PULU`, `CWAI`, `SYNC`, `SWI/SWI2/SWI3`, `FIRQ`, `IRQ`, and edge-triggered `NMI`.
-- **Ensoniq ES5503 DOC (`8.000 MHz`, `38,461.54 Hz` scan rate across 24 active oscillators):** Verified 1-slot `CA3` pipeline shift (`(N - 1) mod active` bit 7), `(CA3 << 1) | BS` 256 KB wave-ROM bank order (`[2202, 2204, 2203, 2205]`), `0x00` halt sentinel in all modes, sync-AM & swap modes, and 8-channel multiplexed ADC (pitch/mod wheels, data slider, CV pedal, battery check, filter autotune feedback).
+- **ES5503 DOC (`8.000 MHz`, `38,461.54 Hz` scan rate across 24 active oscillators):** Verified 1-slot `CA3` pipeline shift (`(N - 1) mod active` bit 7), `(CA3 << 1) | BS` 256 KB wave-ROM bank order (`[2202, 2204, 2203, 2205]`), `0x00` halt sentinel in all modes, sync-AM & swap modes, and 8-channel multiplexed ADC (pitch/mod wheels, data slider, CV pedal, battery check, filter autotune feedback).
 - **MC68681 / SCN2681 DUART (`4.000 MHz`):** Dual UART (`31,250 bps` MIDI on Ch A, `62,500 bps` KPC on Ch B), exact `1,000.000 Hz` timer tick, and active-low `SOPBC`/`ROPBC` bank-select polarity.
 - **AD7524 `CV_MUX` & 8× `CEM3379` analog voices:** 4-pole resonant low-pass filter, VCA (`DCA4`), and stereo panning per voice with exact boxcar zero-order-hold resampling (or switchable interpolated mode via Extended Settings).
 - **KPC v1.50 & 2×40 14-segment `NEC FIP80B5R` VFD HLE:** Verified against live SQ-80 OS v1.80 execution, including `$FB` KPC escape routing, `$FA`/`$F9` underline spans, and 4-pass additive Kawase phosphor bloom.
 - **SysEx, NRPN & Zero-ROM fallback:** Full `F0 0F 02 <ch> <cmd> ... F7` (`$01` single, `$02` 40-patch bank, `$0E` virtual button, `$10`/`$11` data slider), virtual `CART A` / `CART B` slots, MIDI NRPN (`CC 98/99` + `CC 6/96/97`), **`Alan M Bank A`** (`presets/Alan_M_SQ80_Bank_A.syx`, 40 translated patches from Alan Marcero's Prophet '08, Slim Phatty, JP-08, and SH-01A banks loaded on startup), the bundled factory v1.80 40-patch bank (`presets/sq80_factory_v180.syx`), and a clean-room 75-wave synthesized fallback engine so the plugin makes tuned sound before ROMs are loaded.
-- **UI & Integrated Programmer Deck:** Authentic 1987 SQ-80 front panel with all 51 verified buttons, 61-key velocity + vertical-drag polyphonic aftertouch keybed, twin wheels, 3.5" floppy bay, cartridge slot, and a collapsible programmer deck exposing every voice parameter with live waveform previews and 4 draggable 3-level/4-time envelope graphs.
+- **UI, Analog Unison & Integrated Programmer Deck:** Authentic 1987 SQ-80 front panel with `OPENAM` lip badge, Analog Unison strip (`UNISON`, `ANALOG`, `VOICES`, `DETUNE`, `SPREAD`), all 51 verified buttons, 61-key velocity + vertical-drag polyphonic aftertouch keybed, twin wheels, 3.5" floppy bay, cartridge slot, and a collapsible programmer deck exposing every voice parameter with live waveform previews and 4 draggable 3-level/4-time envelope graphs.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SYSEX.md](docs/SYSEX.md) for verified hardware memory maps, register polarity, button IDs, and 102-byte patch bit-packing.
 

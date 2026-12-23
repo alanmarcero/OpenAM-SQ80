@@ -14,5 +14,5 @@ or ROM images.
 
 | File | Patches | Format | Size | SHA-256 | Provenance |
 | --- | ---: | --- | ---: | --- | --- |
-| `Alan_M_SQ80_Bank_A.syx` | 40 | `F0 0F 02 00 02 ... F7` (All-40 bank, LSN-first nibblized) | 8,166 B | `4c9009f4dcc8c8794eeb83a237a1f278941f7c3210df5e244ea3eae1b4ed1b8a` | Alan Marcero original translated All-Stars bank (16 Prophet '08 + 10 Moog Phatty Rev1 + 8 JP-08 + 6 SH-01A patches calibrated against Ensoniq SQ-80 OS v1.80); loaded as primary default bank on startup |
-| `sq80_factory_v180.syx` | 40 | `F0 0F 02 00 02 ... F7` (All-40 bank, LSN-first nibblized) | 8,166 B | `d2586e321823c3ae31f8372e768873e0de2de998f8478233f0dfca4dd24e8087` | Standard 1987 Ensoniq SQ-80 OS v1.80 factory internal bank (`0x3000..0x3FEF`, `BELTOM` through `SQ-BEL`), parameter bytes only |
+| `Alan_M_SQ80_Bank_A.syx` | 40 | `F0 0F 02 00 02 ... F7` (All-40 bank, LSN-first nibblized) | 8,166 B | `4c9009f4dcc8c8794eeb83a237a1f278941f7c3210df5e244ea3eae1b4ed1b8a` | Alan Marcero original translated All-Stars bank (16 Prophet '08 + 10 Phatty Rev1 + 8 JP-08 + 6 SH-01A patches calibrated against SQ-80 OS v1.80); loaded as primary default bank on startup |
+| `sq80_factory_v180.syx` | 40 | `F0 0F 02 00 02 ... F7` (All-40 bank, LSN-first nibblized) | 8,166 B | `d2586e321823c3ae31f8372e768873e0de2de998f8478233f0dfca4dd24e8087` | Standard 1987 SQ-80 OS v1.80 factory internal bank (`0x3000..0x3FEF`, `BELTOM` through `SQ-BEL`), parameter bytes only |

@@ -282,6 +282,50 @@ int main() {
             const int w = sq80_plugin::OpenAMSQ80Editor::computeFittedWidth(1440, 570, 1240, 660);
             check(w <= 1240 && w >= 640, "computeFittedWidth fits 1280x720 display");
         }
+
+        // 13. Analog Unison defaults, stereo DSP path, and legacy state backward-compatible recall.
+        {
+            auto& apvts = proc->apvts();
+            check(apvts.getRawParameterValue("openam_unison_on")->load() < 0.5f, "openam_unison_on defaults to false");
+            check(std::lround(apvts.getRawParameterValue("openam_unison_model")->load()) == 1, "openam_unison_model defaults to Analog 60% (1)");
+            check(std::lround(apvts.getRawParameterValue("openam_unison_voices")->load()) == 4, "openam_unison_voices defaults to 4");
+            check(std::abs(apvts.getRawParameterValue("openam_unison_detune")->load() - 14.0f) < 0.2f, "openam_unison_detune defaults to 14.0 ct");
+            check(std::abs(apvts.getRawParameterValue("openam_unison_spread")->load() - 75.0f) < 0.6f, "openam_unison_spread defaults to 75%");
+
+            // Capture a legacy XML state stripped of openam_unison_* parameters.
+            juce::MemoryBlock fullState;
+            proc->getStateInformation(fullState);
+            auto legacyXml = juce::AudioProcessor::getXmlFromBinary(fullState.getData(), static_cast<int>(fullState.getSize()));
+            if (legacyXml != nullptr) {
+                for (int idx = legacyXml->getNumChildElements() - 1; idx >= 0; --idx) {
+                    auto* ch = legacyXml->getChildElement(idx);
+                    if (ch->hasTagName("PARAM") && ch->getStringAttribute("id").startsWith("openam_unison_"))
+                        legacyXml->removeChildElement(ch, true);
+                }
+                juce::MemoryBlock legacyMb;
+                juce::AudioProcessor::copyXmlToBinary(*legacyXml, legacyMb);
+
+                apvts.getParameter("openam_unison_on")->setValueNotifyingHost(1.0f);
+                apvts.getParameter("openam_unison_model")->setValueNotifyingHost(1.0f);
+                juce::AudioBuffer<float> uBuf(2, 256);
+                juce::MidiBuffer uMidi;
+                uMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+                for (int b = 0; b < 12; ++b) {
+                    uBuf.clear();
+                    proc->processBlock(uBuf, uMidi);
+                    uMidi.clear();
+                }
+                check(uBuf.getMagnitude(0, 256) > 0.01f && uBuf.getMagnitude(1, 256) > 0.01f,
+                      "Analog Unison produces non-silent stereo output");
+                proc->triggerPanic();
+
+                proc->setStateInformation(legacyMb.getData(), static_cast<int>(legacyMb.getSize()));
+                check(apvts.getRawParameterValue("openam_unison_on")->load() < 0.5f,
+                      "Legacy state without openam_unison_* recalls openam_unison_on = false");
+                check(std::lround(apvts.getRawParameterValue("openam_unison_model")->load()) == 1,
+                      "Legacy state without openam_unison_* recalls openam_unison_model = 1");
+            }
+        }
     }
 
     tmpDir.deleteRecursively();

@@ -11,7 +11,7 @@
 namespace sq80_ui {
 
 // Collapsible Integrated SQ-80 Voice Programmer Deck (1440 x 496) styled in matching
-// 1987 Ensoniq SQ-80 slate-grey, crimson-red, cyan-blue, and silver-grey aesthetics.
+// 1987 SQ-80 slate-grey, crimson-red, cyan-blue, and silver-grey aesthetics.
 // Exposes all OSC1-3, DCA1-4, CEM3379 Filter, LFO1-3, ENV1-4 (with interactive draggable
 // curves), Modes, and Split/Layer parameters wired bidirectionally to APVTS.
 class Sq80EditorDeck final : public juce::Component {
