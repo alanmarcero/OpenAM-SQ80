@@ -44,6 +44,7 @@ public:
         osRate_ = sampleRate_ * 2.0;
         // 1.8 ms RC de-zipper matches the 1 kHz / 4 ms AD7524 S&H refresh without stepping.
         cvAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.0018 * sampleRate_)));
+        vcaRelAlpha_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.010 * sampleRate_)));
         invOsPi_ = 3.14159265358979323846 / osRate_;
         maxFc_ = std::min(19500.0, osRate_ * 0.43);
         reset();
@@ -79,11 +80,22 @@ public:
                      uint8_t panDac,
                      float& outL,
                      float& outR) noexcept {
-        // SQ-80 AD7524 8-bit S&H scaling to 16-bit normalized CEM3379 CV inputs.
+        // OS v1.80 parks idle voices at vcaDac=9 (+0.176 V CEM3379 cutoff threshold) and halts ES5503
+        // oscillators there; curve the sub-threshold OTA toe smoothly into silence above 9.
+        float vcaNorm = 0.0f;
+        if (vcaDac > 9u) {
+            const float u = static_cast<float>(vcaDac - 9u) * (1.0f / 246.0f);
+            constexpr float kToe = 0.09f;
+            vcaNorm = u;
+            if (u < kToe) {
+                const float t = u * (1.0f / kToe);
+                vcaNorm = kToe * (t * t * t) * (3.0f - 2.0f * t);
+            }
+        }
         process(inSample,
                 static_cast<uint16_t>(cutoffDac) * 257u,
                 static_cast<uint16_t>(resDac) * 257u,
-                static_cast<uint16_t>(vcaDac) * 257u,
+                static_cast<uint16_t>(vcaNorm * 65535.0f + 0.5f),
                 static_cast<uint16_t>(panDac) * 257u,
                 outL,
                 outR);
@@ -101,9 +113,12 @@ public:
         const float targetVca = static_cast<float>(vcaDac) * (1.0f / 65535.0f);
         const float targetPan = static_cast<float>(panDac) * (1.0f / 65535.0f);
 
+        const float vcaAlpha = (targetVca >= vcaSmooth_) ? cvAlpha_ : vcaRelAlpha_;
         cutoffSmooth_ = flushDenorm(cutoffSmooth_ + cvAlpha_ * (targetCut - cutoffSmooth_));
         resSmooth_ = flushDenorm(resSmooth_ + cvAlpha_ * (targetRes - resSmooth_));
-        vcaSmooth_ = flushDenorm(vcaSmooth_ + cvAlpha_ * (targetVca - vcaSmooth_));
+        vcaSmooth_ = flushDenorm(vcaSmooth_ + vcaAlpha * (targetVca - vcaSmooth_));
+        if (targetVca == 0.0f && vcaSmooth_ < 1.0e-7f)
+            vcaSmooth_ = 0.0f;
         panSmooth_ = flushDenorm(panSmooth_ + cvAlpha_ * (targetPan - panSmooth_));
 
         updateCoefficients();
@@ -218,6 +233,7 @@ private:
     double invOsPi_ = 3.14159265358979323846 / 96000.0;
     double maxFc_ = 19500.0;
     float cvAlpha_ = 0.01f;
+    float vcaRelAlpha_ = 0.002f;
 
     double s_[4]{};
     double prevIn_ = 0.0;

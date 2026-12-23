@@ -42,10 +42,12 @@ int main() {
     const float rmsHi = measureRms(v, 4000.0, 0xF0u, 0x00u, 0xFFu, 0x80u, true);
     check(rmsHi > rmsLow * 10.0f, "CEM3379 low-pass attenuates 4 kHz at low cutoff");
 
-    // 2. VCA = 0 yields silence.
+    // 2. VCA = 0 and OS v1.80 idle pedestal VCA = 9 yield silence.
     v.reset();
     const float rmsMute = measureRms(v, 440.0, 0xFFu, 0x00u, 0x00u, 0x80u, true);
-    check(rmsMute < 1e-6f, "VCA=0 produces silence");
+    v.reset();
+    const float rmsPedestal = measureRms(v, 440.0, 0xFFu, 0x00u, 0x09u, 0x80u, true);
+    check(rmsMute < 1e-6f && rmsPedestal < 1e-6f, "VCA<=9 produces silence at OS v1.80 idle pedestal");
 
     // 3. Stereo panning: pan=0 -> left, pan=255 -> right.
     v.reset();

@@ -202,7 +202,16 @@ float Sq80StandaloneEngine::stepEnv(EnvState& e, const Sq80Env& spec, float dt, 
     if (e.stage == 1) { target = l1; dur = timeToSec(spec.t1); }
     if (e.stage == 2) { target = l2; dur = timeToSec(spec.t2); }
     if (e.stage == 3) { target = l3; dur = timeToSec(spec.t3); }
-    if (e.stage == 4) { target = 0.0f; dur = timeToSec(spec.t4); }
+    if (e.stage == 4) {
+        // Exponential RC release avoids the abrupt cutoff of a finite-duration linear ramp.
+        const float tau = std::max(timeToSec(spec.t4), 0.004f) * 0.24f;
+        e.value *= std::exp(-dt / tau);
+        if (std::abs(e.value) < 1.5e-3f) {
+            e.value = 0.0f;
+            e.stage = 0;
+        }
+        return e.value;
+    }
 
     const float step = dt / std::max(dur, 0.001f);
     const float diff = target - e.value;
@@ -383,7 +392,7 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
             float envVal[4]{};
             for (size_t e = 0u; e < 4u; ++e)
                 envVal[e] = stepEnv(v.env[e], patch_.env[e], dt, v.gate, e == 3u);
-            if (v.env[3].stage == 0) {
+            if (v.env[3].stage == 0 && v.filter.currentVca() < 1.5e-5f) {
                 v.active = false;
                 continue;
             }

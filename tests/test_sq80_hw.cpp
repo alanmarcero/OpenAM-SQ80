@@ -106,6 +106,41 @@ int main() {
         std::printf("Standalone A4: rms=%.4f hz=%.2f\n", rms, hz);
         check(rms > 0.05f, "Standalone engine emits non-silent audio");
         check(std::fabs(hz - 440.0) < 6.0, "Standalone engine A4 tuned to ~440 Hz");
+
+        // Verify smooth Standalone release tail across 10 ms RMS windows (no linear ramp cutoff).
+        p.env[3].t4 = 10;
+        st.reset();
+        st.setPatch(p);
+        st.noteOn(69, 110);
+        st.renderBlock(l.data(), r.data(), 4800);
+        st.noteOff(69);
+        std::vector<float> wl(480), wr(480);
+        double stFirst = 0.0, stLast = 0.0, stPrev = -1.0, stMaxDrop = 0.0;
+        int stQuietWins = 0;
+        bool stCliff = false;
+        int w = 0;
+        while (w < 100) {
+            st.renderBlock(wl.data(), wr.data(), 480);
+            double wsq = 0.0;
+            int s = 0;
+            while (s < 480) {
+                wsq += 0.5 * (double(wl[size_t(s)]) * wl[size_t(s)] + double(wr[size_t(s)]) * wr[size_t(s)]);
+                ++s;
+            }
+            const double wrms = std::sqrt(wsq / 480.0);
+            if (w == 0) stFirst = wrms;
+            stLast = wrms;
+            if (wrms > 1.5e-6 && wrms < 5.0e-4) ++stQuietWins;
+            if (stPrev > 0.0126 && wrms < 1.5e-5) stCliff = true;
+            if (stPrev > 0.0 && wrms > 1.5e-5)
+                stMaxDrop = std::max(stMaxDrop, 20.0 * std::log10(stPrev / wrms));
+            stPrev = wrms;
+            ++w;
+        }
+        std::printf("Standalone release: first=%.4f last=%.7f maxDrop=%.2f dB quietWins=%d\n",
+                    stFirst, stLast, stMaxDrop, stQuietWins);
+        check(stFirst > 0.04 && !stCliff && stMaxDrop < 12.0 && stQuietWins >= 2 && stLast < 1.0e-6,
+              "Standalone release fades smoothly through <-66 dB tail to silence");
     }
 
     const std::string dumpDir = sq80_test::findDumpDir();
@@ -221,6 +256,39 @@ int main() {
     std::printf("SINE80 A4: rms=%.4f hz=%.2f cutLow=%u cutHigh=%u\n", rmsSine, sineHz, cutLow, cutHigh);
     check(std::fabs(sineHz - 440.0) < 6.0, "SINE80 A4 tuned to ~440 Hz");
     check(cutHigh > cutLow + 50u, "Filter cutoff sweep increases CEM3379 cutoff CV");
+
+    // 4b. Booted 6809E OS v1.80 + ES5503 + CEM3379 release tail fades smoothly past vcaDac=9 oscillator halt.
+    {
+        auto rp = sq80::makeInitPatch();
+        rp.osc[0].wave = 0; // SAW
+        rp.vcfFreq = 120;
+        rp.env[3] = {63, 63, 63, 0, 0, 0, 24, false, 0, 0, 0};
+        const auto rpRaw = sq80::packPatch(rp);
+        board.writeEditBuffer(rpRaw.data());
+        std::memcpy(board.osRam().data() + sq80::Sq80Board::kInternalPatchesAddr, rpRaw.data(), sq80::kPatchSize);
+        board.sendKey(33u, 115u, true);
+        renderAndRms(eng, board, 180);
+        board.sendKey(33u, 64u, false);
+        double hwFirst = 0.0, hwLast = 0.0, hwPrev = -1.0, hwMaxDrop = 0.0;
+        int hwQuietWins = 0;
+        bool hwCliff = false;
+        int w = 0;
+        while (w < 80) {
+            const double wrms = renderAndRms(eng, board, 10);
+            if (w == 0) hwFirst = wrms;
+            hwLast = wrms;
+            if (wrms > 1.5e-6 && wrms < 5.0e-4) ++hwQuietWins;
+            if (hwPrev > 0.0126 && wrms < 1.5e-5) hwCliff = true;
+            if (hwPrev > 0.0 && wrms > 1.5e-5)
+                hwMaxDrop = std::max(hwMaxDrop, 20.0 * std::log10(hwPrev / wrms));
+            hwPrev = wrms;
+            ++w;
+        }
+        std::printf("SQ-80 HW release: first=%.4f last=%.7f maxDrop=%.2f dB quietWins=%d\n",
+                    hwFirst, hwLast, hwMaxDrop, hwQuietWins);
+        check(hwFirst > 0.03 && !hwCliff && hwMaxDrop < 15.0 && hwQuietWins >= 2 && hwLast < 1.5e-5,
+              "6809E + CEM3379 release fades smoothly through <-66 dB tail without vcaDac=9 cliff");
+    }
 
     // 5. Wave-ROM banks 2203/2204/2205: BOWING (54), KICK 2 (66), SNARE (67), HI-HAT (69).
     const int testWaves[4] = {54, 66, 67, 69};
