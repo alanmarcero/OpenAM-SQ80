@@ -134,8 +134,10 @@ inline juce::String formatValue(const Spec& s, int v) {
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     for (const auto& s : patchSpecs()) {
+        const bool isMeta = (std::strcmp(s.id, "mode_sync") == 0 || std::strcmp(s.id, "mode_am") == 0);
         layout.add(std::make_unique<juce::AudioParameterInt>(
-            juce::ParameterID{s.id, 1}, juce::String(s.id), s.minVal, s.maxVal, s.defVal));
+            juce::ParameterID{s.id, 1}, juce::String(s.id), s.minVal, s.maxVal, s.defVal,
+            juce::AudioParameterIntAttributes().withMeta(isMeta)));
     }
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"master_vol", 1}, "Master Volume",
