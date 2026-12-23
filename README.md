@@ -12,6 +12,8 @@ Hardware-level, clean-room cross-platform emulator of the **1987 Ensoniq SQ-80**
 
 ![OpenAM-SQ80 front panel](docs/screenshots/preview.png)
 
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+
 ![OpenAM-SQ80 with expanded voice programmer deck](docs/screenshots/expanded.png)
 
 ## Architecture Highlights
@@ -21,7 +23,7 @@ Hardware-level, clean-room cross-platform emulator of the **1987 Ensoniq SQ-80**
 - **MC68681 / SCN2681 DUART (`4.000 MHz`):** Dual UART (`31,250 bps` MIDI on Ch A, `62,500 bps` KPC on Ch B), exact `1,000.000 Hz` timer tick, and active-low `SOPBC`/`ROPBC` bank-select polarity.
 - **AD7524 `CV_MUX` & 8× `CEM3379` analog voices:** 4-pole resonant low-pass filter, VCA (`DCA4`), and stereo panning per voice with exact boxcar zero-order-hold resampling (or switchable interpolated mode via Extended Settings).
 - **KPC v1.50 & 2×40 14-segment `NEC FIP80B5R` VFD HLE:** Verified against live SQ-80 OS v1.80 execution, including `$FB` KPC escape routing, `$FA`/`$F9` underline spans, and 4-pass additive Kawase phosphor bloom.
-- **SysEx, NRPN & Zero-ROM fallback:** Full `F0 0F 02 <ch> <cmd> ... F7` (`$01` single, `$02` 40-patch bank, `$0E` virtual button, `$10`/`$11` data slider), virtual `CART A` / `CART B` slots, MIDI NRPN (`CC 98/99` + `CC 6/96/97`), bundled factory v1.80 40-patch bank (`presets/sq80_factory_v180.syx`), and a clean-room 75-wave synthesized fallback engine so the plugin makes tuned sound before ROMs are loaded.
+- **SysEx, NRPN & Zero-ROM fallback:** Full `F0 0F 02 <ch> <cmd> ... F7` (`$01` single, `$02` 40-patch bank, `$0E` virtual button, `$10`/`$11` data slider), virtual `CART A` / `CART B` slots, MIDI NRPN (`CC 98/99` + `CC 6/96/97`), **`Alan M Bank A`** (`presets/Alan_M_SQ80_Bank_A.syx`, 40 translated patches from Alan Marcero's Prophet '08, Slim Phatty, JP-08, and SH-01A banks loaded on startup), the bundled factory v1.80 40-patch bank (`presets/sq80_factory_v180.syx`), and a clean-room 75-wave synthesized fallback engine so the plugin makes tuned sound before ROMs are loaded.
 - **UI & Integrated Programmer Deck:** Authentic 1987 SQ-80 front panel with all 51 verified buttons, 61-key velocity + vertical-drag polyphonic aftertouch keybed, twin wheels, 3.5" floppy bay, cartridge slot, and a collapsible programmer deck exposing every voice parameter with live waveform previews and 4 draggable 3-level/4-time envelope graphs.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/SYSEX.md](docs/SYSEX.md) for verified hardware memory maps, register polarity, button IDs, and 102-byte patch bit-packing.
@@ -73,7 +75,7 @@ ctest --test-dir build --output-on-failure
 
 Optional CMake flags:
 - `-DOPENAM_SQ80_TRADEMARK_FREE=ON` - replace third-party faceplate branding.
-- `-DOPENAM_SQ80_EMBED_ROM_DIR=/path/to/roms` - private local-only ROM embedding (never publish or commit).
+- `-DOPENAM_SQ80_EMBED_ROM_DIR=/path/to/roms` - local-only ROM embedding (never publish or commit).
 - `OPENAM_SQ80_DUMP_DIR=/path/to/dumps` - point hardware tests at your local SQ-80 dump archive.
 
 ## Licensing
