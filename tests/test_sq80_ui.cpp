@@ -259,6 +259,14 @@ int main() {
             check(!proc2->extendedSettings().rt.authenticDac, "State restores authenticDac");
             const float restoredCutoff = proc2->apvts().getRawParameterValue("vcf_freq")->load();
             check(std::abs(restoredCutoff - 42.0f) < 0.5f, "State restores APVTS cutoff");
+
+#if JUCE_MAC
+            const suite::LastSessionState sessionProbe{ *proc2, "OpenAM-SQ80" };
+            const auto settingsFile = sessionProbe.standaloneSettingsFile();
+            std::cout << "  (crash recovery reads " << settingsFile.getFullPathName() << ")\n";
+            check(settingsFile == juce::File("~/Library/Application Support/OpenAM-SQ80.settings"),
+                  "LastSessionState checks the settings file that the Standalone app writes");
+#endif
         }
 
         // 11. SafetyLimiter Lookahead PDC and zeroLatencyMode fallback.
