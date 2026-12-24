@@ -274,6 +274,22 @@ int main() {
                 juce::String msg;
                 check(r->loadRomFileOrDir(juce::File(zip.string()), msg), "The ROM loads for the CC 123 and CC 120 check");
                 check(panicEndsKeys(*r, 800), "With the ROM, CC 123 ends a held key and CC 120 ends the next one");
+
+                // The Panic button calls triggerPanic(): hold a key, press it, and read the level 2 s later.
+                juce::AudioBuffer<float> buf(2, 480);
+                juce::MidiBuffer midi;
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+                for (int b = 0; b < 50; ++b) {
+                    r->processBlock(buf, midi);
+                    midi.clear();
+                }
+                const float held = buf.getMagnitude(0, 480);
+                r->triggerPanic();
+                for (int b = 0; b < 200; ++b)
+                    r->processBlock(buf, midi);
+                const float afterPanic = buf.getMagnitude(0, 480);
+                std::cout << "  held=" << held << " 2 s after Panic=" << afterPanic << "\n";
+                check(held > 0.01f && afterPanic < 1e-4f, "With the ROM, Panic ends a held key within 2 s");
             } else {
                 std::cout << "  SKIP the ROM CC 123 and CC 120 check (no dump dir found)\n";
             }

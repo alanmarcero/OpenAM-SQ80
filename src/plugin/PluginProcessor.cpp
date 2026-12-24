@@ -795,6 +795,18 @@ void OpenAMSQ80Processor::updateHeldMask(int note, bool down) noexcept {
     rtHeldHi_ = down ? (rtHeldHi_ | bit) : (rtHeldHi_ & ~bit);
 }
 
+// The firmware ignores CC 120 and CC 123, so send a note-off for each held key and release the pedal.
+void OpenAMSQ80Processor::releaseHeldKeysRt(int ch) noexcept {
+    for (int note = 0; note < 128; ++note) {
+        if ((((note < 64 ? rtHeldLo_ : rtHeldHi_) >> (note & 63)) & 1u) == 0u)
+            continue;
+        board_->sendMidiByte(static_cast<uint8_t>(0x80 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+        board_->sendMidiByte(static_cast<uint8_t>(note));
+        board_->sendMidiByte(0u);
+    }
+    board_->sendSustain(false);
+}
+
 void OpenAMSQ80Processor::prepareToPlay(double sampleRate, int) {
     sampleRate_ = std::max(sampleRate, 8000.0);
     std::lock_guard<std::mutex> lk(boardMutex_);
@@ -919,17 +931,18 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                     board_->sendSustain(cmd.a != 0u);
                 break;
             case UiCmd::Type::Panic:
-                rtHeldLo_ = 0u;
-                rtHeldHi_ = 0u;
                 standalone_.allSoundOff();
                 analogUnison_.reset();
                 if (romReady) {
                     for (int ch = 0; ch < 16; ++ch) {
+                        releaseHeldKeysRt(ch + 1);
                         board_->sendMidiByte(static_cast<uint8_t>(0xB0 | ch));
                         board_->sendMidiByte(120u);
                         board_->sendMidiByte(0u);
                     }
                 }
+                rtHeldLo_ = 0u;
+                rtHeldHi_ = 0u;
                 break;
             case UiCmd::Type::SelectProgram:
                 rtCurrentSlot_ = cmd.a % 40;
@@ -1105,17 +1118,8 @@ void OpenAMSQ80Processor::processIncomingMidiRt(juce::MidiBufferIterator first, 
                 }
             }
             if (cc == 120 || cc == 123) {
-                // The firmware ignores both, so release every held key and the pedal here.
-                if (romReady) {
-                    for (int note = 0; note < 128; ++note) {
-                        if ((((note < 64 ? rtHeldLo_ : rtHeldHi_) >> (note & 63)) & 1u) == 0u)
-                            continue;
-                        board_->sendMidiByte(static_cast<uint8_t>(0x80 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
-                        board_->sendMidiByte(static_cast<uint8_t>(note));
-                        board_->sendMidiByte(0u);
-                    }
-                    board_->sendSustain(false);
-                }
+                if (romReady)
+                    releaseHeldKeysRt(ch);
                 rtHeldLo_ = 0u;
                 rtHeldHi_ = 0u;
                 if (cc == 120) {

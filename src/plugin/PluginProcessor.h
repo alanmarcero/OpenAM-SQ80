@@ -217,6 +217,7 @@ private:
     void processIncomingMidiRt(juce::MidiBufferIterator first, juce::MidiBufferIterator last, bool romReady) noexcept;
     void handleNrpnRt(int cc, int val, bool romReady) noexcept;
     void updateHeldMask(int note, bool down) noexcept;
+    void releaseHeldKeysRt(int ch) noexcept;
     void publishSnapshot(bool romReady) noexcept;
     void fillWavePreviews(UiSnapshot& snap, const sq80::Sq80Patch& p, bool romReady) const noexcept;
     void refreshFallbackVfdLocked();
