@@ -60,6 +60,9 @@ int main() {
     const float panRR = measureRms(v, 440.0, 0xF0u, 0x00u, 0xFFu, 0xFFu, false);
     check(panLL > 0.2f && panLR < 0.01f, "Pan=0 routes to left channel");
     check(panRR > 0.2f && panRL < 0.01f, "Pan=255 routes to right channel");
+    v.reset();
+    const float panCL = measureRms(v, 440.0, 0xF0u, 0x00u, 0xFFu, 0x80u, true);
+    check(std::fabs(20.0f * std::log10(panCL / panLL) + 6.02f) < 0.1f, "Pan=128 puts each side at half of hard pan");
 
     // 4. Self-oscillation at max resonance (0xFF) with zero audio input.
     v.reset();

@@ -201,10 +201,10 @@ private:
 
         if (std::abs(panSmooth_ - cachedPan_) > 1e-6f) {
             cachedPan_ = panSmooth_;
-            constexpr float kHalfPi = 1.57079632679f;
-            const float theta = std::clamp(panSmooth_, 0.0f, 1.0f) * kHalfPi;
-            panL_ = std::cos(theta);
-            panR_ = std::sin(theta);
+            // CEM3379 datasheet law: complementary linear gains; sqrt(2) keeps the center level.
+            const float p = std::clamp(panSmooth_, 0.0f, 1.0f);
+            panL_ = (1.0f - p) * 1.41421356f;
+            panR_ = p * 1.41421356f;
         }
     }
 
