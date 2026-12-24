@@ -243,7 +243,7 @@ float Sq80StandaloneEngine::stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, 
     float w = 0.0f;
     if (spec.wave == 0u) w = 1.0f - 4.0f * std::abs(l.phase - 0.5f);
     if (spec.wave == 1u) w = 2.0f * l.phase - 1.0f;
-    if (spec.wave == 2u) w = (l.phase < 0.5f) ? 1.0f : -1.0f;
+    if (spec.wave == 2u) w = (l.phase < 0.5f) ? 1.0f : 0.0f;
     if (spec.wave == 3u) w = l.held;
     return w * depth;
 }
@@ -259,8 +259,8 @@ float Sq80StandaloneEngine::evalMod(const Voice& v, uint8_t src, const float env
         case 6u: return envVal[3];
         case 7u: return v.vel;
         case 8u: return v.vel * v.vel;
-        case 9u: return (static_cast<float>(v.note) - 60.0f) / 60.0f;
-        case 10u: return static_cast<float>(v.note) / 127.0f;
+        case 9u: return static_cast<float>(v.note) / 127.0f;
+        case 10u: return (static_cast<float>(v.note) - 64.0f) / 64.0f;
         case 11u: return modWheel_;
         case 14u: return std::max(v.pressure, channelAt_);
         default: return 0.0f;

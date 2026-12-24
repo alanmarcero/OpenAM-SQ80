@@ -88,6 +88,30 @@ void pressButton(sq80::Sq80Engine& eng, sq80::Sq80Board& board, sq80::Sq80Button
 } // namespace
 
 int main() {
+    // 0. KYBD is positive from MIDI key 0; KYBD2 goes negative below E above middle C (manual pp.42-43).
+    {
+        auto lowKeyRms = [](uint8_t src) {
+            sq80::Sq80StandaloneEngine st;
+            st.prepare(48000.0);
+            auto p = sq80::makeInitPatch();
+            p.osc[0].wave = 2; // SINE
+            p.osc[0].dcaLevel = 0;
+            p.osc[0].dcaMod1Src = src;
+            p.osc[0].dcaMod1Amt = 63;
+            p.vcfFreq = 120;
+            st.setPatch(p);
+            st.noteOn(36, 110);
+            std::vector<float> l(4800), r(4800);
+            st.renderBlock(l.data(), r.data(), 4800);
+            double sum = 0.0;
+            for (float x : l) sum += double(x) * double(x);
+            return std::sqrt(sum / 4800.0);
+        };
+        const double kybd = lowKeyRms(9), kybd2 = lowKeyRms(10);
+        std::printf("Standalone note 36 DCA level from KYBD: rms=%.4f, from KYBD2: rms=%.4f\n", kybd, kybd2);
+        check(kybd > 0.01 && kybd2 < 1e-4, "KYBD is positive and KYBD2 is negative on a low key");
+    }
+
     // 1. Standalone zero-ROM engine produces tuned non-silent audio (~440 Hz on A4).
     {
         sq80::Sq80StandaloneEngine st;
