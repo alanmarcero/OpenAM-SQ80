@@ -972,10 +972,11 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
     }
 }
 
-void OpenAMSQ80Processor::processIncomingMidiRt(const juce::MidiBuffer& midi, bool romReady) noexcept {
+void OpenAMSQ80Processor::processIncomingMidiRt(juce::MidiBufferIterator first, juce::MidiBufferIterator last,
+                                                bool romReady) noexcept {
     const auto& rt = rtSettingsBuf_.read();
-    for (const auto meta : midi) {
-        const auto msg = meta.getMessage();
+    for (auto it = first; it != last; ++it) {
+        const auto msg = (*it).getMessage();
         const int ch = msg.getChannel();
         if (rt.midiChannelFilter > 0 && ch > 0 && ch != rt.midiChannelFilter)
             continue;
@@ -1195,29 +1196,39 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     }
 
     drainUiCommandsRt(romReady);
-    processIncomingMidiRt(midiMessages, romReady);
-    midiMessages.clear();
-
-    if (apvtsDirty_.exchange(false, std::memory_order_acq_rel)) {
-        auto p = sq80::unpackPatch(rtLastEditBuf_.data());
-        for (size_t i = 0u; i < specs_.size(); ++i)
-            specs_[i].set(p, static_cast<int>(std::lround(midiCc_.valueFor(rawParams_[i]))));
-        rtLastEditBuf_ = sq80::packPatch(p);
-        standalone_.setPatch(p);
-        if (romReady) {
-            board_->writeEditBuffer(rtLastEditBuf_.data());
-            std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
-                        + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
-                        rtLastEditBuf_.data(), sq80::kPatchSize);
-        }
-    }
 
     float* outL = buffer.getWritePointer(0);
     float* outR = buffer.getWritePointer(1);
-    if (romReady)
-        hwEngine_.renderBlock(*board_, outL, outR, numSamples);
-    if (!romReady)
-        standalone_.renderBlock(outL, outR, numSamples);
+    int rendered = 0;
+    // Render up to each event, so MIDI timing does not change with the host block size.
+    auto renderUpTo = [&](int end) {
+        if (apvtsDirty_.exchange(false, std::memory_order_acq_rel)) {
+            auto p = sq80::unpackPatch(rtLastEditBuf_.data());
+            for (size_t i = 0u; i < specs_.size(); ++i)
+                specs_[i].set(p, static_cast<int>(std::lround(midiCc_.valueFor(rawParams_[i]))));
+            rtLastEditBuf_ = sq80::packPatch(p);
+            standalone_.setPatch(p);
+            if (romReady) {
+                board_->writeEditBuffer(rtLastEditBuf_.data());
+                std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                            + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
+                            rtLastEditBuf_.data(), sq80::kPatchSize);
+            }
+        }
+        if (end <= rendered)
+            return;
+        if (romReady)
+            hwEngine_.renderBlock(*board_, outL + rendered, outR + rendered, end - rendered);
+        if (!romReady)
+            standalone_.renderBlock(outL + rendered, outR + rendered, end - rendered);
+        rendered = end;
+    };
+    for (auto it = midiMessages.cbegin(); it != midiMessages.cend(); ++it) {
+        renderUpTo(std::clamp((*it).samplePosition, rendered, numSamples));
+        processIncomingMidiRt(it, std::next(it), romReady);
+    }
+    renderUpTo(numSamples);
+    midiMessages.clear();
 
     analogUnison_.process(outL, outR, numSamples, unisonRefs_.read());
 

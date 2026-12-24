@@ -120,6 +120,21 @@ int main() {
                   "Note-off in a try_to_lock miss block still releases the note");
         }
 
+        // 2c. A note-on at sample 300 of a 512-sample block starts at sample 300.
+        {
+            auto p = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            p->prepareToPlay(48000.0, 512);
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::MidiBuffer midi;
+            p->processBlock(buf, midi);
+            midi.addEvent(juce::MidiMessage::noteOn(1, 69, static_cast<juce::uint8>(110)), 300);
+            p->processBlock(buf, midi);
+            const float before = buf.getMagnitude(0, 0, 300);
+            const float after = buf.getMagnitude(0, 300, 212);
+            std::cout << "  note at 300: before=" << before << " after=" << after << "\n";
+            check(before < 1e-6f && after > 1e-4f, "A note-on at sample 300 starts at sample 300");
+        }
+
         // 3. Editor construction, panel geometry self-test, deck overlap check, software caches.
         {
             auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);

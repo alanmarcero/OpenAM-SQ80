@@ -212,7 +212,7 @@ private:
     void parameterChanged(const juce::String& paramID, float newValue) override;
     void queuePatchToAudio(const sq80::Sq80Patch& p, bool pushUndo = false);
     void drainUiCommandsRt(bool romReady) noexcept;
-    void processIncomingMidiRt(const juce::MidiBuffer& midi, bool romReady) noexcept;
+    void processIncomingMidiRt(juce::MidiBufferIterator first, juce::MidiBufferIterator last, bool romReady) noexcept;
     void handleNrpnRt(int cc, int val, bool romReady) noexcept;
     void updateHeldMask(int note, bool down) noexcept;
     void publishSnapshot(bool romReady) noexcept;
