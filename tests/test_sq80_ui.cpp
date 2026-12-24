@@ -186,6 +186,55 @@ int main() {
             check(menuX >= 0, "A right-click on an envelope node opens its parameter menu");
         }
 
+        // 2g. The longest release through the Post-FX delay and reverb at their maximums falls below -60 dBFS within the tail.
+        {
+            // T4 63 with the OS v1.80 ROM: dB under the held level at each second after note-off.
+            static constexpr double kReleaseDb[25] = {0.0, -1.33, -2.18, -3.10, -4.14, -5.26, -6.29, -7.43, -8.76,
+                                                      -9.97, -11.19, -12.57, -13.86, -16.19, -17.78, -19.29, -21.20,
+                                                      -25.27, -30.91, -37.25, -43.11, -54.67, -63.91, -89.91, -300.0};
+            const double tail = proc->getTailLengthSeconds();
+            const double sr = 48000.0;
+            suite::PostFxRack fx;
+            fx.prepare(sr);
+            suite::PostFxRack::Params fxp;
+            fxp.enabled = true;
+            fxp.delayOn = true;
+            fxp.delayDiv = 5; // A half note at 30 BPM clamps to the 1.9 s maximum.
+            fxp.delayFeedback = 0.88f;
+            fxp.delayDamp = 0.0f;
+            fxp.delayMix = 1.0f;
+            fxp.reverbOn = true;
+            fxp.reverbSize = 0.95f;
+            fxp.reverbDamp = 0.0f;
+            fxp.reverbMix = 1.0f;
+            // 120 Hz fits whole cycles into both delay taps (1.9 s and 1.425 s), so the echoes add in phase.
+            const int noteOff = static_cast<int>(2.0 * sr);
+            const int total = static_cast<int>((2.0 + tail + 5.0) * sr);
+            std::vector<float> l(512), r(512);
+            int lastLoud = 0;
+            for (int start = 0; start < total; start += 512) {
+                const int n = std::min(512, total - start);
+                for (int i = 0; i < n; ++i) {
+                    const int s = start + i;
+                    const double t = static_cast<double>(s - noteOff) / sr;
+                    const int k = std::clamp(static_cast<int>(t), 0, 23);
+                    const double env = t < 0.0 ? 1.0
+                                     : t >= 24.0 ? 0.0
+                                     : std::pow(10.0, (kReleaseDb[k] + (kReleaseDb[k + 1] - kReleaseDb[k]) * (t - k)) / 20.0);
+                    const auto x = static_cast<float>(env * std::sin(2.0 * juce::MathConstants<double>::pi * 120.0 * s / sr));
+                    l[static_cast<size_t>(i)] = x;
+                    r[static_cast<size_t>(i)] = x;
+                }
+                fx.process(l.data(), r.data(), n, fxp, 30.0);
+                for (int i = 0; i < n; ++i)
+                    if (std::max(std::abs(l[static_cast<size_t>(i)]), std::abs(r[static_cast<size_t>(i)])) >= 1.0e-3f)
+                        lastLoud = start + i;
+            }
+            const double ring = (lastLoud - noteOff) / sr;
+            std::cout << "  tail: output falls below -60 dBFS " << ring << " s after note-off; tail " << tail << " s\n";
+            check(ring < tail, "The T4 63 release through the Post-FX delay and reverb ends within the tail");
+        }
+
         // 2d. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.
         {
             suite::SafetyLimiter lim;

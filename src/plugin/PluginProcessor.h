@@ -95,7 +95,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.5; }
+    // T4 63 (22.5 s) + 92 s Post-FX ring sums to 115 s, but the render reaches -60 dBFS at 132.2 s; +10%.
+    double getTailLengthSeconds() const override { return 146.0; }
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
