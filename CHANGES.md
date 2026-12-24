@@ -1,0 +1,18 @@
+# OpenAM-SQ80 changes
+
+## 1.0.2
+- With the ROM, All Notes Off (CC 123) and All Sound Off (CC 120) end held notes and lift the sustain pedal. The firmware ignores both messages, so held notes kept sounding. Without the ROM, CC 120 silences the plugin at once (a note still sounded 20 ms later).
+- With the ROM, the Panic button ends held notes and lifts the sustain pedal (it sent only CC 120, which the firmware ignores).
+- Notes start at their position in the host block (they started at the beginning of the block, up to 42.7 ms early at 2048 samples).
+- In ROM mode, note timing no longer depends on the host buffer size.
+- Patch loads keep the low bits of each envelope level, which hold the linear/exponential flag (manual p. 202). Every load cleared them, and 36 of the 40 factory patches set them.
+- Voice pan follows the linear law in the CEM3379 datasheet: a centered voice keeps its level, and a hard-panned voice is 3 dB louder (the equal-power law gave both the same level).
+- The SoftClip limiter passes audio below 0.70 of its ceiling unchanged.
+- Without the ROM, KYBD and KYBD2 are no longer swapped, and the LFO square wave stays positive, as the manual gives.
+- The plugin reports a 146 s tail, which covers the longest release (T4 63) and the Post-FX ring, so offline bounces keep the whole ring (it reported 0.5 s).
+- Right-click or Alt-click on an envelope node opens the parameter menu for its time and level.
+- The ANALOG quick menu has a Lock / MIDI CC item for the unison model, body and vintage parameters.
+- Switch parameters such as Unison restore as fully on or off when a session loads.
+- In the Standalone, Rec WAV records the output and the metronome clicks.
+- Extended Settings no longer shows the Master Tune A4 and Show Tooltips controls, which had no effect.
+- Standalone crash recovery checks the settings file the app writes, and validator runs no longer overwrite the last-session file.
