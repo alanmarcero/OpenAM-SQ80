@@ -235,6 +235,18 @@ int main() {
             }
             check(editor->deck().hasValidSoftwareCache(), "Deck software cache valid");
 
+            // 3b. The ANALOG quick menu opens the Lock / MIDI CC menu.
+            suite::AnalogUnisonStrip* strip = nullptr;
+            for (auto* child : editor->panel().getChildren())
+                if (auto* s = dynamic_cast<suite::AnalogUnisonStrip*>(child)) strip = s;
+            juce::PopupMenu quick;
+            if (strip != nullptr) strip->buildAnalogModeMenu(quick);
+            int midiItem = 0;
+            for (juce::PopupMenu::MenuItemIterator it(quick); it.next();)
+                if (it.getItem().text == "Lock / MIDI CC...") midiItem = it.getItem().itemID;
+            if (midiItem != 0) strip->applyAnalogModeMenuResult(midiItem);
+            check(midiItem != 0 && juce::PopupMenu::dismissAllActiveMenus(), "ANALOG quick menu opens the Lock / MIDI CC menu");
+
             // 4. 25-key QWERTY trigger & modifier-safe release.
             check(editor->heldQwertyCount() == 0, "No QWERTY notes initially held");
             editor->processQwertyKeyStateForTest('Q', true, false);

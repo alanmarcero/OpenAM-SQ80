@@ -146,6 +146,10 @@ Sq80Panel::Sq80Panel(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb)
         if (cb_.onShowParamMenu)
             cb_.onShowParamMenu(pid.toRawUTF8(), anchor.localAreaToGlobal(anchor.getLocalBounds()));
     };
+    unisonStrip_.onAnalogMidiMenu = [this](juce::Component& anchor) {
+        proc_.midiCc().showMenu({ suite::kParamUnisonModel, suite::kParamUnisonBody, suite::kParamUnisonVintage }, anchor,
+                                &getLookAndFeel(), anchor.localAreaToGlobal(unisonStrip_.analogButtonBounds().toNearestInt()));
+    };
     unisonStrip_.onUndoCheckpoint = [this](const char* lbl) { proc_.pushUndoSnapshot(lbl); };
     addAndMakeVisible(unisonStrip_);
     unisonStrip_.syncFromProcessor();
