@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#include "DumpPath.h"
 #include "plugin/PluginEditor.h"
 #include "plugin/PluginProcessor.h"
 #include "sysex/Sq80Patch.h"
@@ -6,6 +7,7 @@
 #include <juce_events/juce_events.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 
@@ -233,6 +235,48 @@ int main() {
             const double ring = (lastLoud - noteOff) / sr;
             std::cout << "  tail: output falls below -60 dBFS " << ring << " s after note-off; tail " << tail << " s\n";
             check(ring < tail, "The T4 63 release through the Post-FX delay and reverb ends within the tail");
+        }
+
+        // 2h. CC 123 ends a held key and CC 120 ends the next one, without the ROM and, when the dump is found, with it.
+        {
+            auto panicEndsKeys = [](sq80_plugin::OpenAMSQ80Processor& p, int blocksAfter120) {
+                juce::AudioBuffer<float> buf(2, 480);
+                juce::MidiBuffer midi;
+                auto run = [&](int blocks) {
+                    for (int b = 0; b < blocks; ++b) {
+                        p.processBlock(buf, midi);
+                        midi.clear();
+                    }
+                    return buf.getMagnitude(0, 480);
+                };
+                midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+                const float held = run(50);
+                midi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 0);
+                const float after123 = run(800);
+                midi.addEvent(juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(100)), 0);
+                const float held2 = run(50);
+                midi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+                const float after120 = run(blocksAfter120);
+                std::cout << "  held=" << held << " after CC 123=" << after123 << " held=" << held2
+                          << " after CC 120=" << after120 << "\n";
+                return held > 0.01f && held2 > 0.01f && after123 < 1e-4f && after120 < 1e-4f;
+            };
+            auto p = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            p->prepareToPlay(48000.0, 480);
+            check(panicEndsKeys(*p, 2), "Without the ROM, CC 123 ends a held key and CC 120 cuts the next one at once");
+
+            const std::string dumpDir = sq80_test::findDumpDir();
+            const auto zip = dumpDir.empty() ? std::filesystem::path{}
+                                             : std::filesystem::absolute(std::filesystem::path(dumpDir) / "ensoniq_sq-80_os-kpc-and-sound-roms.zip");
+            if (!zip.empty() && std::filesystem::exists(zip)) {
+                auto r = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+                r->prepareToPlay(48000.0, 480);
+                juce::String msg;
+                check(r->loadRomFileOrDir(juce::File(zip.string()), msg), "The ROM loads for the CC 123 and CC 120 check");
+                check(panicEndsKeys(*r, 800), "With the ROM, CC 123 ends a held key and CC 120 ends the next one");
+            } else {
+                std::cout << "  SKIP the ROM CC 123 and CC 120 check (no dump dir found)\n";
+            }
         }
 
         // 2d. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.

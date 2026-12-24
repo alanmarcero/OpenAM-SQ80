@@ -1105,11 +1105,27 @@ void OpenAMSQ80Processor::processIncomingMidiRt(juce::MidiBufferIterator first, 
                 }
             }
             if (cc == 120 || cc == 123) {
+                // The firmware ignores both, so release every held key and the pedal here.
+                if (romReady) {
+                    for (int note = 0; note < 128; ++note) {
+                        if ((((note < 64 ? rtHeldLo_ : rtHeldHi_) >> (note & 63)) & 1u) == 0u)
+                            continue;
+                        board_->sendMidiByte(static_cast<uint8_t>(0x80 | ((ch > 0 ? ch - 1 : 0) & 0x0F)));
+                        board_->sendMidiByte(static_cast<uint8_t>(note));
+                        board_->sendMidiByte(0u);
+                    }
+                    board_->sendSustain(false);
+                }
                 rtHeldLo_ = 0u;
                 rtHeldHi_ = 0u;
-                standalone_.allNotesOff();
-                if (cc == 120)
+                if (cc == 120) {
+                    standalone_.allSoundOff();
                     analogUnison_.reset();
+                    postFx_.reset();
+                    limiter_.reset();
+                } else {
+                    standalone_.allNotesOff();
+                }
             }
             handleNrpnRt(cc, val, romReady);
             if (romReady) {
