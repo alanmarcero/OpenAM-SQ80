@@ -175,8 +175,6 @@ private:
             settings_.rt.authenticDac = v;
             emitChange();
         });
-        addSlider("Master Tune A4 (Hz):", 436.0, 448.0, 0.1, settings_.rt.masterTuneA4Hz,
-                  [this](double v) { settings_.rt.masterTuneA4Hz = v; emitChange(); });
 
         auto &bridge = StandaloneAudioBridge::instance();
         const int rightX = 356;
@@ -390,8 +388,6 @@ private:
                   [this](bool v) { settings_.qwertyCaptureEnabled = v; emitChange(); });
         addToggle("Enable Mouse Scroll-Wheel on Controls", settings_.scrollWheelEnabled,
                   [this](bool v) { settings_.scrollWheelEnabled = v; emitChange(); });
-        addToggle("Show Tooltips", settings_.tooltipsEnabled,
-                  [this](bool v) { settings_.tooltipsEnabled = v; emitChange(); });
 
         auto *saveDefBtn = page->make<juce::TextButton>("Save as Default Preferences");
         saveDefBtn->setBounds(12, y + 8, 220, 26);
