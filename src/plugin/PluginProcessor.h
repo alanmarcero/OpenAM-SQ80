@@ -19,6 +19,7 @@
 #include "suite/PatchBankManager.h"
 #include "suite/PostFxRack.h"
 #include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
 #include "sysex/Sq80Patch.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>

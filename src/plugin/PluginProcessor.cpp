@@ -1246,6 +1246,11 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     limiter_.setCeilingDb(rt.limiterCeilingDb);
     limiter_.process(outL, outR, numSamples);
 
+    auto& bridge = suite::StandaloneAudioBridge::instance();
+    bridge.mixMetronomeIfEnabled(outL, outR, numSamples, sampleRate_);
+    const float* tapPtrs[2] = {outL, outR};
+    bridge.tapAudioBlock(tapPtrs, 2, numSamples);
+
     if (romReady) {
         uint8_t b = 0u;
         while (board_->popMidiOut(b)) {

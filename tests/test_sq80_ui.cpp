@@ -135,6 +135,34 @@ int main() {
             check(before < 1e-6f && after > 1e-4f, "A note-on at sample 300 starts at sample 300");
         }
 
+        // 2e. In the Standalone, the metronome reaches the output and Rec WAV records it.
+        {
+            auto p = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+            p->prepareToPlay(48000.0, 512);
+            auto& bridge = suite::StandaloneAudioBridge::instance();
+            juce::AudioDeviceManager dm;
+            bridge.setDeviceManager(&dm); // The bridge treats a set device manager as the Standalone app
+            bridge.setMetronomeEnabled(true);
+            const auto wav = tmpDir.getChildFile("rec.wav");
+            check(bridge.startRecordingWav(wav, 48000.0, 2), "Rec WAV opens its file");
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::MidiBuffer midi;
+            float clickPeak = 0.0f;
+            for (int b = 0; b < 100; ++b) {
+                p->processBlock(buf, midi);
+                clickPeak = std::max(clickPeak, buf.getMagnitude(0, 0, 512));
+            }
+            bridge.stopRecordingWav();
+            bridge.setMetronomeEnabled(false);
+            bridge.setDeviceManager(nullptr);
+            juce::WavAudioFormat wavFormat;
+            std::unique_ptr<juce::AudioFormatReader> reader(wavFormat.createReaderFor(wav.createInputStream().release(), true));
+            const juce::int64 frames = reader != nullptr ? reader->lengthInSamples : 0;
+            std::cout << "  metronome peak=" << clickPeak << " recorded frames=" << frames << "\n";
+            check(clickPeak > 0.05f, "The Standalone metronome reaches the output");
+            check(frames > 0, "Rec WAV records the output");
+        }
+
         // 2d. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.
         {
             suite::SafetyLimiter lim;
