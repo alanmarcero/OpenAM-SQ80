@@ -53,6 +53,7 @@ void Sq80Engine::prepare(double sampleRate) noexcept {
 
 void Sq80Engine::resetAudio() noexcept {
     cpuCycleAccum_ = 0.0;
+    cpuGridPos_ = 0;
     docTickAccum_ = 0.0;
     for (size_t v = 0u; v < kNumVoices; ++v) {
         voiceHist_[v].fill(0.0f);
@@ -118,13 +119,14 @@ void Sq80Engine::renderBlock(Sq80Board& board, float* outL, float* outR, int num
     std::array<float, kNumVoices> blkVoicePeak{};
 
     for (int i = 0; i < numSamples; ++i) {
-        if ((i & (kCpuSubBlock - 1)) == 0) {
-            const int subLen = std::min(kCpuSubBlock, numSamples - i);
-            cpuCycleAccum_ += cpuCyclesPerSample_ * static_cast<double>(subLen);
+        // The CPU sub-block grid carries over between calls, so the host block size does not move firmware timing.
+        if (cpuGridPos_ == 0) {
+            cpuCycleAccum_ += cpuCyclesPerSample_ * static_cast<double>(kCpuSubBlock);
             const int toRun = static_cast<int>(cpuCycleAccum_);
             if (toRun > 0)
                 cpuCycleAccum_ -= static_cast<double>(board.stepCycles(toRun, turboMidi_));
         }
+        cpuGridPos_ = (cpuGridPos_ + 1) & (kCpuSubBlock - 1);
 
         const double docRate = board.doc().scanRateHz();
         const double ticksPerSample = docRate / sampleRate_;

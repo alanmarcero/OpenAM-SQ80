@@ -357,6 +357,38 @@ int main() {
     check(sq80::packPatch(beltom)[89] == beltomRaw[89] && sq80::packPatch(beltom)[100] == beltomRaw[100],
           "BELTOM pack preserves verified bytes");
 
+    // 8. The host block size does not move firmware timing: one note rendered in 7- and 512-sample blocks matches.
+    {
+        auto renderNote = [&rom](int block) {
+            sq80::Sq80Board b;
+            b.loadRomSet(rom);
+            b.bootUntilReady(5000);
+            sq80::Sq80Engine e;
+            e.prepare(48000.0);
+            std::vector<float> out, l(512), r(512);
+            for (int pass = 0; pass < 2; ++pass) {
+                if (pass == 1) {
+                    b.sendMidiByte(0x90u); b.sendMidiByte(69u); b.sendMidiByte(110u);
+                }
+                for (int done = 0; done < 9600;) {
+                    const int n = std::min(block, 9600 - done);
+                    e.renderBlock(b, l.data(), r.data(), n);
+                    out.insert(out.end(), l.begin(), l.begin() + n);
+                    done += n;
+                }
+            }
+            return out;
+        };
+        const auto b7 = renderNote(7), b512 = renderNote(512);
+        float maxDiff = 0.0f, peak = 0.0f;
+        for (size_t i = 0; i < b512.size(); ++i) {
+            maxDiff = std::max(maxDiff, std::fabs(b7[i] - b512[i]));
+            peak = std::max(peak, std::fabs(b512[i]));
+        }
+        std::printf("Block 7 vs 512: peak=%.4f maxDiff=%.6f\n", peak, maxDiff);
+        check(peak > 0.01f && maxDiff == 0.0f, "Block 7 and block 512 renders of one note are identical");
+    }
+
     std::printf("test_sq80_hw: %d failures (swi2=%u swi3=%u)\n", gFails, board.swi2Count(), board.swi3Count());
     return (gFails == 0) ? 0 : 1;
 }

@@ -45,6 +45,7 @@ private:
     double sampleRate_ = 48000.0;
     double cpuCyclesPerSample_ = 0.0;
     double cpuCycleAccum_ = 0.0;
+    int cpuGridPos_ = 0; // Samples into the current CPU sub-block
     double docTickAccum_ = 0.0;
     bool authenticDac_ = true;
     bool turboMidi_ = true;
