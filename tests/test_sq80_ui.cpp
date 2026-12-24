@@ -163,6 +163,29 @@ int main() {
             check(frames > 0, "Rec WAV records the output");
         }
 
+        // 2f. A right-click on an envelope node opens its parameter menu. The deck has no callbacks, so no other menu opens.
+        {
+            sq80_ui::Sq80EditorDeck deck(*proc, {});
+            deck.setSize(sq80_ui::Sq80EditorDeck::kLogicalW, sq80_ui::Sq80EditorDeck::kLogicalH);
+            deck.setSnapshot(proc->readUiSnapshot());
+            const auto now = juce::Time::getCurrentTime();
+            int menuX = -1, menuY = -1;
+            for (int y = 0; y < deck.getHeight() && menuX < 0; y += 4) {
+                for (int x = 0; x < deck.getWidth() && menuX < 0; x += 4) {
+                    const juce::Point<float> pt(static_cast<float>(x), static_cast<float>(y));
+                    deck.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                                                    juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                    &deck, &deck, now, pt, now, 1, false));
+                    if (juce::PopupMenu::dismissAllActiveMenus()) {
+                        menuX = x;
+                        menuY = y;
+                    }
+                }
+            }
+            std::cout << "  envelope node menu at x=" << menuX << " y=" << menuY << "\n";
+            check(menuX >= 0, "A right-click on an envelope node opens its parameter menu");
+        }
+
         // 2d. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.
         {
             suite::SafetyLimiter lim;
