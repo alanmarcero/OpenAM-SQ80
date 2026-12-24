@@ -267,6 +267,11 @@ int main() {
             check(settingsFile == juce::File("~/Library/Application Support/OpenAM-SQ80.settings"),
                   "LastSessionState checks the settings file that the Standalone app writes");
 #endif
+            check(suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+                      && suite::LastSessionState::isPluginHelperProcessName("pluginval")
+                      && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
+                      && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
+                  "LastSessionState stays off in auval, pluginval and the VST3 test host");
         }
 
         // 11. SafetyLimiter Lookahead PDC and zeroLatencyMode fallback.
