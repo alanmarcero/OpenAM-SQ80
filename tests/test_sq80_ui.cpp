@@ -135,6 +135,29 @@ int main() {
             check(before < 1e-6f && after > 1e-4f, "A note-on at sample 300 starts at sample 300");
         }
 
+        // 2d. SoftClip passes a -6 dBFS sine unchanged and holds a +6 dBFS sine under the ceiling.
+        {
+            suite::SafetyLimiter lim;
+            lim.prepare(48000.0);
+            lim.setMode(suite::SafetyLimiter::Mode::SoftClip);
+            std::vector<float> quiet(4800), loud(4800);
+            for (size_t i = 0; i < quiet.size(); ++i) {
+                quiet[i] = 0.5f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 1000.0 * static_cast<double>(i) / 48000.0));
+                loud[i] = 4.0f * quiet[i];
+            }
+            const std::vector<float> quietIn = quiet;
+            lim.process(quiet.data(), quiet.data(), static_cast<int>(quiet.size()));
+            lim.process(loud.data(), loud.data(), static_cast<int>(loud.size()));
+            float maxChange = 0.0f, loudPeak = 0.0f;
+            for (size_t i = 0; i < quiet.size(); ++i) {
+                maxChange = std::max(maxChange, std::fabs(quiet[i] - quietIn[i]));
+                loudPeak = std::max(loudPeak, std::fabs(loud[i]));
+            }
+            std::cout << "  SoftClip: -6 dBFS max change=" << maxChange << " +6 dBFS peak=" << loudPeak << "\n";
+            check(maxChange == 0.0f && loudPeak <= std::pow(10.0f, lim.ceilingDb() * 0.05f),
+                  "SoftClip passes -6 dBFS unchanged and stays under the ceiling");
+        }
+
         // 3. Editor construction, panel geometry self-test, deck overlap check, software caches.
         {
             auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);
