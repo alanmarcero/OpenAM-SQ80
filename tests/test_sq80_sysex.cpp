@@ -77,6 +77,11 @@ int main() {
             check(sq80::patchName(patches[10].data()) == "PIANO ", "Patch 10 is PIANO ");
             check(sq80::patchName(patches[39].data()) == "SQ-BEL", "Patch 39 is SQ-BEL");
         }
+        for (const auto& p : patches) {
+            const auto rt = sq80::packPatch(sq80::unpackPatch(p.data()));
+            check(rt[13] == p[13] && rt[23] == p[23] && rt[33] == p[33] && rt[43] == p[43],
+                  "Factory envelope LV bytes keep their low bits through unpack and pack");
+        }
     }
 
     // 4. Reject corrupted nibble (> 0x0F).

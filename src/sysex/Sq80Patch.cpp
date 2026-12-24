@@ -60,6 +60,7 @@ void unpackEnv(const uint8_t* r, Sq80Env& e) noexcept {
     e.secondRel = (r[6] & 0x80u) != 0u;
     e.t4 = static_cast<uint8_t>(r[6] & 0x3Fu);
     e.lv = static_cast<uint8_t>((r[7] >> 2) & 0x3Fu);
+    e.lvLowBits = static_cast<uint8_t>(r[7] & 0x03u);
     e.t1v = static_cast<uint8_t>(r[8] & 0x3Fu);
     e.tk = static_cast<uint8_t>(r[9] & 0x3Fu);
 }
@@ -72,7 +73,7 @@ void packEnv(const Sq80Env& e, uint8_t* r) noexcept {
     r[4] = clampU(e.t2, 0, 63);
     r[5] = clampU(e.t3, 0, 63);
     r[6] = static_cast<uint8_t>(clampU(e.t4, 0, 63) | (e.secondRel ? 0x80u : 0x00u));
-    r[7] = static_cast<uint8_t>((clampU(e.lv, 0, 63) << 2) & 0xFCu);
+    r[7] = static_cast<uint8_t>(((clampU(e.lv, 0, 63) << 2) & 0xFCu) | (e.lvLowBits & 0x03u));
     r[8] = clampU(e.t1v, 0, 63);
     r[9] = clampU(e.tk, 0, 63);
 }

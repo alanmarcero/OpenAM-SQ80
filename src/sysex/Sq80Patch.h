@@ -28,6 +28,7 @@ struct Sq80Env {
     uint8_t t4 = 20;   // 0..63
     bool secondRel = false; // bit 7 of T4 byte (SQ-80 2nd release)
     uint8_t lv = 0;    // 0..63
+    uint8_t lvLowBits = 0; // LV byte bits 1..0; bit 0 is the linear/exponential flag
     uint8_t t1v = 0;   // 0..63
     uint8_t tk = 0;    // 0..63
 };

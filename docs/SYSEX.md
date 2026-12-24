@@ -31,7 +31,7 @@ F0 0F 02 <ch:0..15> <cmd> <payload...> F7
 | `+4` | `T2` | Unsigned `0..63` (bits `5..0`) |
 | `+5` | `T3` | Unsigned `0..63` (bits `5..0`) |
 | `+6` | `T4` / `2R` | Bits `5..0` = `T4` (`0..63`); bit `7` = SQ-80 2nd release (`R`) |
-| `+7` | `LV` | Bits `7..2` = `0..63` (`(val << 2) & 0xFC`) |
+| `+7` | `LV` | Bits `7..2` = `0..63`; bits `1..0` are kept as read (bit `0` = linear/exponential flag) |
 | `+8` | `T1V` | Unsigned `0..63` (bits `5..0`) |
 | `+9` | `TK` | Unsigned `0..63` (bits `5..0`) |
 
