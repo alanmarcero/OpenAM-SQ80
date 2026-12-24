@@ -272,6 +272,15 @@ int main() {
                       && suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost")
                       && !suite::LastSessionState::isPluginHelperProcessName("reaper"),
                   "LastSessionState stays off in auval, pluginval and the VST3 test host");
+
+            auto* unisonOn = proc2->apvts().getParameter("openam_unison_on");
+            unisonOn->setValueNotifyingHost(1.0f);
+            juce::MemoryBlock boolMb;
+            proc2->getStateInformation(boolMb);
+            unisonOn->setValueNotifyingHost(0.6f);
+            proc2->setStateInformation(boolMb.getData(), static_cast<int>(boolMb.getSize()));
+            std::cout << "  (unison on after restore: " << unisonOn->getValue() << ")\n";
+            check(unisonOn->getValue() == 1.0f, "setStateInformation restores a bool parameter that held a raw 0.6");
         }
 
         // 11. SafetyLimiter Lookahead PDC and zeroLatencyMode fallback.

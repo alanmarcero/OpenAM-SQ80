@@ -1575,6 +1575,9 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
         tree.removeChild(tree.getChildWithName("OpenAMAbCompare"), nullptr);
         apvts_.replaceState(tree);
         suite::resetMissingUnisonParams(apvts_, xml.get());
+        // replaceState keeps a raw host value, such as 0.6, in a bool parameter.
+        for (auto* p : getParameters())
+            if (auto* b = dynamic_cast<juce::AudioParameterBool*>(p)) p->setValue(b->get() ? 1.0f : 0.0f);
         midiCc_.restoreState(tree);
     }
     suppressParamListener_.store(false, std::memory_order_release);
