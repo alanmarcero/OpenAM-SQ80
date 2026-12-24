@@ -370,6 +370,14 @@ void Sq80EditorDeck::mouseDown(const juce::MouseEvent& e) {
     }
 
     int ei = -1, ni = -1;
+    if (isPopupTrigger(e) && hitTestEnvNode(e.position, ei, ni)) {
+        const juce::String nStr(ei + 1);
+        std::vector<juce::String> ids{"env" + nStr + "_t" + juce::String(ni)};
+        if (ni <= 3)
+            ids.push_back("env" + nStr + "_l" + juce::String(ni));
+        proc_.midiCc().showMenu(ids, *this, &getLookAndFeel(), localAreaToGlobal(juce::Rectangle<int>(e.x - 6, e.y - 6, 12, 12)));
+        return;
+    }
     if (!isPopupTrigger(e) && hitTestEnvNode(e.position, ei, ni)) {
         const juce::String nStr(ei + 1);
         dragEnvIdx_ = ei;
