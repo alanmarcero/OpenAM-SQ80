@@ -1,5 +1,8 @@
 # OpenAM-SQ80 changes
 
+## 1.0.4
+- ENV 4 (DCA4) levels L1, L2 and L3 cover the full bipolar hardware range (-63 to +63). Before, the host parameter and editor deck stopped at 0 to +63. Saved sessions keep their existing 0 to +63 levels and CC mapping ranges.
+
 ## 1.0.3
 - With the ROM, a program chosen with a faceplate soft button reaches the plugin: the toolbar, the deck and the host values follow it, and deck edits change that program. Before, the plugin stayed on the previous program, and a deck edit changed the previous program instead.
 - Right-click and Alt-click on a top-bar button do nothing. Before, they ran the button: for example, KEYS hid the keybed and > stepped to the next patch.
