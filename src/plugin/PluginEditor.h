@@ -97,23 +97,43 @@ private:
     sq80_ui::Sq80EditorDeck deck_;
     juce::ComponentBoundsConstrainer constrainer_;
 
+    // Right-click and Alt-click open parameter menus in the suite, so these buttons ignore them.
+    struct NoMenuClickButton final : juce::TextButton {
+        using juce::TextButton::TextButton;
+        // Decide at mouseDown so a mid-drag modifier change cannot leave the button pressed.
+        void mouseDown(const juce::MouseEvent& e) override {
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
+                juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            if (!menuGesture_)
+                juce::TextButton::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent& e) override {
+            if (!menuGesture_)
+                juce::TextButton::mouseUp(e);
+        }
+        bool menuGesture_ = false;
+    };
+
     juce::ComboBox bankCombo_;
-    juce::TextButton prevBtn_{"<"};
-    juce::TextButton patchBtn_{"01 BELTOM"};
-    juce::TextButton nextBtn_{">"};
-    juce::TextButton loadRomBtn_{"LOAD ROM"};
-    juce::TextButton importSyxBtn_{"IMPORT .SYX"};
-    juce::TextButton saveSyxBtn_{"SAVE .SYX"};
-    juce::TextButton abABtn_{"A"};
-    juce::TextButton abBBtn_{"B"};
-    juce::TextButton abCopyBtn_{"A>B"};
-    juce::TextButton undoBtn_{"UNDO"};
-    juce::TextButton redoBtn_{"REDO"};
-    juce::TextButton deckBtn_{"EDIT DECK"};
-    juce::TextButton keysBtn_{"KEYS"};
-    juce::TextButton panicBtn_{"PANIC"};
+    NoMenuClickButton prevBtn_{"<"};
+    NoMenuClickButton patchBtn_{"01 BELTOM"};
+    NoMenuClickButton nextBtn_{">"};
+    NoMenuClickButton loadRomBtn_{"LOAD ROM"};
+    NoMenuClickButton importSyxBtn_{"IMPORT .SYX"};
+    NoMenuClickButton saveSyxBtn_{"SAVE .SYX"};
+    NoMenuClickButton abABtn_{"A"};
+    NoMenuClickButton abBBtn_{"B"};
+    NoMenuClickButton abCopyBtn_{"A>B"};
+    NoMenuClickButton undoBtn_{"UNDO"};
+    NoMenuClickButton redoBtn_{"REDO"};
+    NoMenuClickButton deckBtn_{"EDIT DECK"};
+    NoMenuClickButton keysBtn_{"KEYS"};
+    NoMenuClickButton panicBtn_{"PANIC"};
     juce::ComboBox zoomCombo_;
-    juce::TextButton settingsBtn_{"SETTINGS"};
+    NoMenuClickButton settingsBtn_{"SETTINGS"};
 
     std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
     std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;

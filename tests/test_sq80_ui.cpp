@@ -393,6 +393,42 @@ int main() {
             if (midiItem != 0) strip->applyAnalogModeMenuResult(midiItem);
             check(midiItem != 0 && juce::PopupMenu::dismissAllActiveMenus(), "ANALOG quick menu opens the Lock / MIDI CC menu");
 
+            // 3c. A right-click or an Alt-click runs no top-bar button, and a left click still does.
+            struct ClickCounter final : juce::Button::Listener {
+                int clicks = 0;
+                void buttonClicked(juce::Button*) override { ++clicks; }
+            } counter;
+            auto click = [](juce::Component& b, juce::ModifierKeys mods) {
+                const auto pos = b.getLocalBounds().toFloat().getCentre();
+                const auto t = juce::Time::getCurrentTime();
+                const juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                                         0.0f, 0.0f, 0.0f, 0.0f, &b, &b, t, pos, t, 1, false);
+                b.mouseDown(e);
+                b.mouseUp(e);
+            };
+            int topBarButtons = 0, menuClicks = 0, leftClicks = 0;
+            for (auto* stage : editor->getChildren()) {
+                for (auto* c : stage->getChildren()) {
+                    auto* b = dynamic_cast<juce::TextButton*>(c);
+                    if (b == nullptr)
+                        continue;
+                    ++topBarButtons;
+                    const auto onClick = std::exchange(b->onClick, nullptr);
+                    b->addListener(&counter);
+                    click(*b, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier));
+                    click(*b, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier));
+                    menuClicks += std::exchange(counter.clicks, 0);
+                    click(*b, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier));
+                    leftClicks += std::exchange(counter.clicks, 0);
+                    b->removeListener(&counter);
+                    b->onClick = onClick;
+                }
+            }
+            std::cout << "  top bar: " << topBarButtons << " buttons, " << menuClicks << " clicks from right-clicks and Alt-clicks, "
+                      << leftClicks << " from left clicks\n";
+            check(topBarButtons == 15 && menuClicks == 0 && leftClicks == 15,
+                  "A right-click or an Alt-click runs no top-bar button, and a left click still does");
+
             // 4. 25-key QWERTY trigger & modifier-safe release.
             check(editor->heldQwertyCount() == 0, "No QWERTY notes initially held");
             editor->processQwertyKeyStateForTest('Q', true, false);
