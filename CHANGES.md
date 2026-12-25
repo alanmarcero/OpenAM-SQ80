@@ -1,5 +1,10 @@
 # OpenAM-SQ80 changes
 
+## 1.0.3
+- With the ROM, a program chosen with a faceplate soft button reaches the plugin: the toolbar, the deck and the host values follow it, and deck edits change that program. Before, the plugin stayed on the previous program, and a deck edit changed the previous program instead.
+- Right-click and Alt-click on a top-bar button do nothing. Before, they ran the button: for example, KEYS hid the keybed and > stepped to the next patch.
+- The top-bar buttons show their tooltips. Before, no tooltip showed.
+
 ## 1.0.2
 - With the ROM, All Notes Off (CC 123) and All Sound Off (CC 120) end held notes and lift the sustain pedal. The firmware ignores both messages, so held notes kept sounding. Without the ROM, CC 120 silences the plugin at once (a note still sounded 20 ms later).
 - With the ROM, the Panic button ends held notes and lifts the sustain pedal (it sent only CC 120, which the firmware ignores).
