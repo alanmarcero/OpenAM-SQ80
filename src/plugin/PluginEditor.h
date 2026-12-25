@@ -134,6 +134,7 @@ private:
     NoMenuClickButton panicBtn_{"PANIC"};
     juce::ComboBox zoomCombo_;
     NoMenuClickButton settingsBtn_{"SETTINGS"};
+    juce::TooltipWindow tooltipWindow_{this};
 
     std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
     std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;

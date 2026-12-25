@@ -429,6 +429,12 @@ int main() {
             check(topBarButtons == 15 && menuClicks == 0 && leftClicks == 15,
                   "A right-click or an Alt-click runs no top-bar button, and a left click still does");
 
+            // 3d. The editor has a tooltip window, so the top-bar tooltips can show.
+            bool hasTooltipWindow = false;
+            for (auto* c : editor->getChildren())
+                hasTooltipWindow = hasTooltipWindow || dynamic_cast<juce::TooltipWindow*>(c) != nullptr;
+            check(hasTooltipWindow, "The editor has a tooltip window for the top-bar tooltips");
+
             // 4. 25-key QWERTY trigger & modifier-safe release.
             check(editor->heldQwertyCount() == 0, "No QWERTY notes initially held");
             editor->processQwertyKeyStateForTest('Q', true, false);
