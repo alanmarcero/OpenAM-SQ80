@@ -32,7 +32,7 @@
 
 namespace sq80 {
 
-// Circuit-modeled Curtis Electromusic CEM3379 Voltage-Controlled Signal Processor:
+// Circuit-modeled CEM3379 Voltage-Controlled Signal Processor:
 // 4-pole (24 dB/oct) resonant OTA low-pass filter (2x oversampled ZDF/TPT ladder
 // with differential-pair tanh saturation and clean self-oscillation), VCA (DCA4),
 // and dual-OTA stereo panner. Driven by SQ-80 AD7524 8-bit CV_MUX S&H registers
