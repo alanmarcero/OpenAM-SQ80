@@ -290,6 +290,43 @@ int main() {
                 const float afterPanic = buf.getMagnitude(0, 480);
                 std::cout << "  held=" << held << " 2 s after Panic=" << afterPanic << "\n";
                 check(held > 0.01f && afterPanic < 1e-4f, "With the ROM, Panic ends a held key within 2 s");
+
+                // On a fresh instance, select program 2 with a faceplate soft button, edit its filter from the deck,
+                // then step to program 1 and back.
+                auto f = std::make_unique<sq80_plugin::OpenAMSQ80Processor>(opts);
+                f->prepareToPlay(48000.0, 480);
+                check(f->loadRomFileOrDir(juce::File(zip.string()), msg), "The ROM loads for the faceplate program check");
+                auto pump = [&](int blocks) {
+                    for (int b = 0; b < blocks; ++b) {
+                        midi.clear();
+                        f->processBlock(buf, midi);
+                    }
+                };
+                auto press = [&](sq80::Sq80Button btn) {
+                    f->sendUiButton(btn, true);
+                    pump(12);
+                    f->sendUiButton(btn, false);
+                    pump(100);
+                    f->syncPendingMidiProgramMessageThread();
+                    sq80::Sq80Patch boardPatch;
+                    if (f->consumeBoardPatchChanged(boardPatch))
+                        f->syncApvtsFromPatch(boardPatch);
+                    const auto& s = f->readUiSnapshot();
+                    const auto ul = std::find(s.vfdUnderline.begin(), s.vfdUnderline.end(), true) - s.vfdUnderline.begin();
+                    std::cout << "  faceplate select: " << s.patchName << " (program " << f->currentPatchIndex() << ", FREQ "
+                              << int(s.patch.vcfFreq) << "), VFD [" << std::string(s.vfdChars.begin(), s.vfdChars.begin() + 40)
+                              << "] underline at " << ul << "\n";
+                    return std::string(s.patchName);
+                };
+                pump(100);
+                const std::string selected = press(sq80::Sq80Button::SoftTop2);
+                check(selected == "BMODTH" && f->currentPatchIndex() == 1, "A faceplate program select reaches the plugin");
+                auto* freq = f->apvts().getParameter("vcf_freq");
+                freq->setValueNotifyingHost(freq->convertTo0to1(32.0f));
+                pump(10);
+                const bool firstKept = press(sq80::Sq80Button::SoftTop1) == "BMANUS" && f->readUiSnapshot().patch.vcfFreq != 32;
+                const bool editStored = press(sq80::Sq80Button::SoftTop2) == "BMODTH" && f->readUiSnapshot().patch.vcfFreq == 32;
+                check(firstKept && editStored, "After a faceplate program select, a deck edit changes that program and not the one before");
             } else {
                 std::cout << "  SKIP the ROM CC 123 and CC 120 check (no dump dir found)\n";
             }

@@ -82,6 +82,8 @@ public:
     static constexpr size_t kCartBankSize = 8192u;
     static constexpr uint16_t kEditBufferAddr = 0x0D30u;
     static constexpr uint16_t kInternalPatchesAddr = 0x1010u;
+    // Internal program 0-39 that the firmware plays.
+    static constexpr uint16_t kCurrentProgramAddr = 0x00D1u;
     static constexpr uint16_t kColdBootMagicAddr = 0x100Cu;
 
     struct VoiceCv {

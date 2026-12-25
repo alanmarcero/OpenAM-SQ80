@@ -1278,6 +1278,18 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
                 midiMessages.addEvent(d, n, pos);
             });
         }
+        // Follow faceplate program changes, so that deck edits go to the program that plays.
+        const uint8_t fwProgram = board_->osRam()[sq80::Sq80Board::kCurrentProgramAddr];
+        if (fwProgram != rtLastFwProgram_) {
+            rtLastFwProgram_ = fwProgram;
+            if (fwProgram < 40u && fwProgram != rtCurrentSlot_) {
+                rtPendingPc_ = false;
+                rtCurrentSlot_ = fwProgram;
+                pendingMidiPcSlot_.store(fwProgram, std::memory_order_release);
+                board_->writeEditBuffer(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                                        + static_cast<size_t>(fwProgram) * sq80::kPatchSize);
+            }
+        }
         sq80::RawPatch curEdit{};
         board_->readEditBuffer(curEdit.data());
         if (rtPendingPc_ && (curEdit != rtPrePcEditBuf_ || --rtPendingPcCountdown_ <= 0)) {

@@ -302,6 +302,7 @@ private:
     int rtDataSlider7_ = 64;
     int rtLastDataSliderCc7_ = -1;
     int rtCurrentSlot_ = 0;
+    uint8_t rtLastFwProgram_ = 0u;
     int rtNrpnMsb_ = 127;
     int rtNrpnLsb_ = 127;
     int rtNrpnVal_ = 64;
