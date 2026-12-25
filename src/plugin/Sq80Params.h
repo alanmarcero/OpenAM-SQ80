@@ -33,9 +33,9 @@ struct Spec {
 };
 
 #define SQ80_ENV_SPECS(N, I) \
-    {"env" #N "_l1", "L1", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, 63, [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l1 = int8_t(v); }}, \
-    {"env" #N "_l2", "L2", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, (I == 3 ? 54 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l2 = int8_t(v); }}, \
-    {"env" #N "_l3", "L3", (I == 3 ? Kind::Int : Kind::SignedInt), (I == 3 ? 0 : -63), 63, (I == 3 ? 48 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l3 = int8_t(v); }}, \
+    {"env" #N "_l1", "L1", Kind::SignedInt, -63, 63, 63, [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l1 = int8_t(v); }}, \
+    {"env" #N "_l2", "L2", Kind::SignedInt, -63, 63, (I == 3 ? 54 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l2 = int8_t(v); }}, \
+    {"env" #N "_l3", "L3", Kind::SignedInt, -63, 63, (I == 3 ? 48 : 63), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].l3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].l3 = int8_t(v); }}, \
     {"env" #N "_t1", "T1", Kind::Int, 0, 63, 0, [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t1); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t1 = uint8_t(v); }}, \
     {"env" #N "_t2", "T2", Kind::Int, 0, 63, (I == 3 ? 18 : 20), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t2); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t2 = uint8_t(v); }}, \
     {"env" #N "_t3", "T3", Kind::Int, 0, 63, (I == 3 ? 24 : 30), [](const sq80::Sq80Patch& p) noexcept { return int(p.env[I].t3); }, [](sq80::Sq80Patch& p, int v) noexcept { p.env[I].t3 = uint8_t(v); }}, \

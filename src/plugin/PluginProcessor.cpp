@@ -1555,6 +1555,7 @@ void OpenAMSQ80Processor::getStateInformation(juce::MemoryBlock& destData) {
     if (xml == nullptr)
         return;
 
+    xml->setAttribute("stateVersion", 2);
     xml->setAttribute("currentBankId", currentBankId_);
     xml->setAttribute("currentPatchIdx", currentPatchIdx_);
     xml->setAttribute("deckExpanded", isDeckExpanded());
@@ -1605,11 +1606,38 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
     if (xml == nullptr)
         return;
 
+    const int stateVersion = xml->getIntAttribute("stateVersion", 1);
     suppressParamListener_.store(true, std::memory_order_release);
     if (xml->hasTagName(apvts_.state.getType())) {
         auto tree = juce::ValueTree::fromXml(*xml);
         tree.removeChild(tree.getChildWithName("OpenAMExtendedSettings"), nullptr);
         tree.removeChild(tree.getChildWithName("OpenAMAbCompare"), nullptr);
+        if (stateVersion < 2) {
+            auto isEnv4Lvl = [](const juce::String& id) {
+                return id == "env4_l1" || id == "env4_l2" || id == "env4_l3";
+            };
+            int ci = 0;
+            while (ci < tree.getNumChildren()) {
+                auto ch = tree.getChild(ci);
+                if (ch.hasType("PARAM") && isEnv4Lvl(ch.getProperty("id").toString()) && ch.hasProperty("value")) {
+                    const double v = std::clamp(static_cast<double>(ch.getProperty("value")), 0.0, 63.0);
+                    ch.setProperty("value", v, nullptr);
+                }
+                ++ci;
+            }
+            auto mappings = tree.getChildWithName("MidiCcMappings");
+            int mi = 0;
+            while (mappings.isValid() && mi < mappings.getNumChildren()) {
+                auto m = mappings.getChild(mi);
+                if (m.hasType("Mapping") && isEnv4Lvl(m.getProperty("id").toString())) {
+                    const double mn = std::clamp(static_cast<double>(m.getProperty("min", 0.0)), 0.0, 1.0);
+                    const double mx = std::clamp(static_cast<double>(m.getProperty("max", 1.0)), 0.0, 1.0);
+                    m.setProperty("min", 0.5 + 0.5 * mn, nullptr);
+                    m.setProperty("max", 0.5 + 0.5 * mx, nullptr);
+                }
+                ++mi;
+            }
+        }
         apvts_.replaceState(tree);
         suite::resetMissingUnisonParams(apvts_, xml.get());
         // replaceState keeps a raw host value, such as 0.6, in a bool parameter.

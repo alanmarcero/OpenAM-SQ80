@@ -637,6 +637,45 @@ int main() {
                       "Legacy state without openam_unison_* recalls openam_unison_model = 1");
             }
         }
+
+        // 14. SQ80-c5: ENV4 L1..L3 span -63..+63 (factory slot 38 ELDRM3 has -63) and v1.0.3 state migrates 0..63 cleanly.
+        {
+            proc->selectBankPatch("sq80_factory", 38);
+            auto& apvts = proc->apvts();
+            check(std::lround(apvts.getRawParameterValue("env4_l1")->load()) == 63
+                      && std::lround(apvts.getRawParameterValue("env4_l2")->load()) == -63
+                      && std::lround(apvts.getRawParameterValue("env4_l3")->load()) == -63,
+                  "Factory patch ELDRM3 loads negative ENV4 L2/L3 (-63) without clamping");
+
+            proc->midiCc().assignCc("env4_l2", 74);
+            juce::MemoryBlock curMb;
+            proc->getStateInformation(curMb);
+            auto v1Xml = juce::AudioProcessor::getXmlFromBinary(curMb.getData(), static_cast<int>(curMb.getSize()));
+            if (v1Xml != nullptr) {
+                v1Xml->removeAttribute("stateVersion");
+                int ci = 0;
+                while (ci < v1Xml->getNumChildElements()) {
+                    auto* ch = v1Xml->getChildElement(ci);
+                    if (ch->hasTagName("PARAM") && ch->getStringAttribute("id") == "env4_l2")
+                        ch->setAttribute("value", 32.0);
+                    if (ch->hasTagName("PARAM") && ch->getStringAttribute("id") == "env4_l3")
+                        ch->setAttribute("value", 0.0);
+                    ++ci;
+                }
+                juce::MemoryBlock v1Mb;
+                juce::AudioProcessor::copyXmlToBinary(*v1Xml, v1Mb);
+                proc->setStateInformation(v1Mb.getData(), static_cast<int>(v1Mb.getSize()));
+                const auto maps = proc->midiCc().allMappings(true);
+                const auto mapIt = std::find_if(maps.begin(), maps.end(),
+                                                [](const auto& m) { return m.paramId == "env4_l2" && m.cc == 74; });
+                check(std::lround(apvts.getRawParameterValue("env4_l2")->load()) == 32
+                          && std::lround(apvts.getRawParameterValue("env4_l3")->load()) == 0
+                          && mapIt != maps.end() && std::abs(mapIt->minNorm - 0.5f) < 0.01f
+                          && std::abs(mapIt->maxNorm - 1.0f) < 0.01f,
+                      "Legacy v1.0.3 state preserves ENV4 L1..L3 plain 0..63 values and CC sweep");
+                proc->midiCc().assignCc("env4_l2", -1);
+            }
+        }
     }
 
     tmpDir.deleteRecursively();

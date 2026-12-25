@@ -19,7 +19,7 @@ static constexpr int kNumModSources = 16;
 
 // Unpacked SQ-80 voice parameters matching the 102-byte Program Control Block ($0D30..$0D95).
 struct Sq80Env {
-    int8_t l1 = 63;    // -63..+63 (ENV4 uses 0..63)
+    int8_t l1 = 63;    // -63..+63
     int8_t l2 = 63;    // -63..+63
     int8_t l3 = 63;    // -63..+63
     uint8_t t1 = 0;    // 0..63

@@ -235,12 +235,7 @@ bool Sq80EditorDeck::hasValidSoftwareCache() const noexcept {
 
 std::array<juce::Point<float>, 5> Sq80EditorDeck::envPoints(int envIdx, const sq80::Sq80Env& env) const noexcept {
     const auto r = envRects_[static_cast<size_t>(std::clamp(envIdx, 0, 3))].reduced(8.0f, 8.0f);
-    const bool unipolar = (envIdx == 3);
     auto yFor = [&](int lvl) noexcept -> float {
-        if (unipolar) {
-            const float n = std::clamp(static_cast<float>(lvl) / 63.0f, 0.0f, 1.0f);
-            return r.getBottom() - n * r.getHeight();
-        }
         const float n = std::clamp(static_cast<float>(lvl) / 63.0f, -1.0f, 1.0f);
         return r.getCentreY() - n * (r.getHeight() * 0.48f);
     };
@@ -420,10 +415,8 @@ void Sq80EditorDeck::mouseDrag(const juce::MouseEvent& e) {
         }
         if (dragEnvParamB_.isNotEmpty()) {
             if (const auto* sb = sq80_params::findSpec(dragEnvParamB_.toRawUTF8())) {
-                const float range = (dragEnvIdx_ == 3) ? 63.0f : 126.0f;
-                const int dl = static_cast<int>(std::lround((dy / std::max(24.0f, r.getHeight())) * range * scale));
-                const int minL = (dragEnvIdx_ == 3) ? 0 : -63;
-                setParamValue(*sb, std::clamp(dragEnvStartB_ + dl, minL, 63), false);
+                const int dl = static_cast<int>(std::lround((dy / std::max(24.0f, r.getHeight())) * 126.0f * scale));
+                setParamValue(*sb, std::clamp(dragEnvStartB_ + dl, -63, 63), false);
             }
         }
     }
@@ -571,8 +564,7 @@ void Sq80EditorDeck::drawEnvPlot(juce::Graphics& g, int envIdx, juce::Rectangle<
     g.fillRoundedRectangle(r, 2.5f);
     g.setColour(juce::Colour(0xff1a303a));
     g.drawRoundedRectangle(r, 2.5f, 1.0f);
-    if (envIdx < 3)
-        g.drawHorizontalLine(static_cast<int>(r.getCentreY()), r.getX() + 3.0f, r.getRight() - 3.0f);
+    g.drawHorizontalLine(static_cast<int>(r.getCentreY()), r.getX() + 3.0f, r.getRight() - 3.0f);
 
     const auto pts = envPoints(envIdx, env);
     juce::Path p;

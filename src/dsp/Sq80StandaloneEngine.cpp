@@ -186,16 +186,16 @@ float Sq80StandaloneEngine::timeToSec(uint8_t t0To63) noexcept {
     return envTimeLut()[static_cast<size_t>(std::min<int>(t0To63, 63))];
 }
 
-float Sq80StandaloneEngine::stepEnv(EnvState& e, const Sq80Env& spec, float dt, bool gate, bool unipolar) noexcept {
+float Sq80StandaloneEngine::stepEnv(EnvState& e, const Sq80Env& spec, float dt, bool gate) noexcept {
     if (e.stage == 0)
         return 0.0f;
     if (!gate && e.stage < 4)
         e.stage = 4;
 
     const float scale = (1.0f / 63.0f) * e.velScale;
-    const float l1 = (unipolar ? std::max(0.0f, float(spec.l1)) : float(spec.l1)) * scale;
-    const float l2 = (unipolar ? std::max(0.0f, float(spec.l2)) : float(spec.l2)) * scale;
-    const float l3 = (unipolar ? std::max(0.0f, float(spec.l3)) : float(spec.l3)) * scale;
+    const float l1 = float(spec.l1) * scale;
+    const float l2 = float(spec.l2) * scale;
+    const float l3 = float(spec.l3) * scale;
 
     float target = 0.0f;
     float dur = 0.01f;
@@ -390,8 +390,11 @@ void Sq80StandaloneEngine::renderBlock(float* outL, float* outR, int numSamples)
                 continue;
 
             float envVal[4]{};
-            for (size_t e = 0u; e < 4u; ++e)
-                envVal[e] = stepEnv(v.env[e], patch_.env[e], dt, v.gate, e == 3u);
+            size_t envIdx = 0u;
+            while (envIdx < 4u) {
+                envVal[envIdx] = stepEnv(v.env[envIdx], patch_.env[envIdx], dt, v.gate);
+                ++envIdx;
+            }
             if (v.env[3].stage == 0 && v.filter.currentVca() < 1.5e-5f) {
                 v.active = false;
                 continue;

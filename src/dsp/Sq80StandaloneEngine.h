@@ -73,7 +73,7 @@ private:
 
     void buildSynthWaves() noexcept;
     static float timeToSec(uint8_t t0To63) noexcept;
-    static float stepEnv(EnvState& e, const Sq80Env& spec, float dt, bool gate, bool unipolar) noexcept;
+    static float stepEnv(EnvState& e, const Sq80Env& spec, float dt, bool gate) noexcept;
     static float stepLfo(LfoState& l, const Sq80Lfo& spec, float dt, uint32_t& rng, float modVal) noexcept;
     float evalMod(const Voice& v, uint8_t src, const float envVal[4], const float lfoVal[3]) const noexcept;
     float sampleTable(uint8_t wave, double phase) const noexcept;
