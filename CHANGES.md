@@ -1,5 +1,10 @@
 # OpenAM-SQ80 changes
 
+## 1.0.5
+- Wired the DUART `IP2` cartridge-present line and 8 KB EEPROM cartridge image builder so faceplate `Cart A` and `Cart B` program selections update the edit buffer and toolbar immediately.
+- Improved `75%` zoom status-strip legibility, widened the `A>B` toolbar button, and released mouse notes and pitch bend when hiding the keybed.
+- Direct value entry parses formatted parameter values, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.
+
 ## 1.0.4
 - ENV 4 (DCA4) levels L1, L2 and L3 cover the full bipolar hardware range (-63 to +63). Before, the host parameter and editor deck stopped at 0 to +63. Saved sessions keep their existing 0 to +63 levels and CC mapping ranges.
 
