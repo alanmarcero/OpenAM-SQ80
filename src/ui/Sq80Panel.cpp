@@ -146,6 +146,9 @@ Sq80Panel::Sq80Panel(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb)
         if (cb_.onShowParamMenu)
             cb_.onShowParamMenu(pid.toRawUTF8(), anchor.localAreaToGlobal(anchor.getLocalBounds()));
     };
+    unisonStrip_.onResetOverride = [this](const char* pid) {
+        proc_.midiCc().clearOverride(pid);
+    };
     unisonStrip_.onAnalogMidiMenu = [this](juce::Component& anchor) {
         proc_.midiCc().showMenu({ suite::kParamUnisonModel, suite::kParamUnisonBody, suite::kParamUnisonVintage }, anchor,
                                 &getLookAndFeel(), anchor.localAreaToGlobal(unisonStrip_.analogButtonBounds().toNearestInt()));
@@ -277,6 +280,15 @@ void Sq80Panel::resized() {
 void Sq80Panel::setKeybedVisible(bool visible) {
     if (keybedVisible_ == visible)
         return;
+    if (!visible) {
+        keybed_.releaseMouseNote();
+        if (dragTarget_ == DragTarget::PitchWheel || pitchBend14_ != 8192) {
+            if (dragTarget_ == DragTarget::PitchWheel)
+                dragTarget_ = DragTarget::None;
+            pitchBend14_ = 8192;
+            proc_.sendUiPitchBend(8192);
+        }
+    }
     keybedVisible_ = visible;
     cachedChassisH_ = 0;
     resized();
@@ -366,7 +378,7 @@ void Sq80Panel::releaseAllInputs() {
         if (auto* p = proc_.apvts().getParameter("data_slider"))
             p->endChangeGesture();
     }
-    if (dragTarget_ == DragTarget::PitchWheel) {
+    if (dragTarget_ == DragTarget::PitchWheel || pitchBend14_ != 8192) {
         pitchBend14_ = 8192;
         proc_.sendUiPitchBend(8192);
     }
@@ -480,7 +492,9 @@ void Sq80Panel::mouseDrag(const juce::MouseEvent& e) {
     if (dragTarget_ == DragTarget::ModWheel) { setModFromY(e.position.y); return; }
 }
 
-void Sq80Panel::mouseUp(const juce::MouseEvent&) {
+void Sq80Panel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     if (dragTarget_ == DragTarget::Button && pressedButtonIdx_ >= 0) {
         proc_.sendUiButton(buttons_[static_cast<size_t>(pressedButtonIdx_)].id, false);
         pressedButtonIdx_ = -1;
@@ -493,7 +507,7 @@ void Sq80Panel::mouseUp(const juce::MouseEvent&) {
         if (auto* p = proc_.apvts().getParameter("data_slider"))
             p->endChangeGesture();
     }
-    if (dragTarget_ == DragTarget::PitchWheel) {
+    if (dragTarget_ == DragTarget::PitchWheel || pitchBend14_ != 8192) {
         pitchBend14_ = 8192;
         proc_.sendUiPitchBend(8192);
     }
@@ -508,19 +522,20 @@ void Sq80Panel::mouseDoubleClick(const juce::MouseEvent& e) {
     releaseAllInputs();
 
     if (volSliderRect_.expanded(6.0f).contains(e.position)) {
-        if (auto* p = proc_.apvts().getParameter("master_vol")) {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost(p->getDefaultValue());
-            p->endChangeGesture();
+        proc_.midiCc().resetParamToDefault("master_vol");
+        if (auto* p = proc_.apvts().getParameter("master_vol"))
             snap_.masterVol01 = p->getDefaultValue();
-            markFrameDirty();
-        }
+        markFrameDirty();
         return;
     }
     if (dataSliderRect_.expanded(6.0f).contains(e.position)) {
+        proc_.midiCc().clearOverride("data_slider");
         if (auto* p = proc_.apvts().getParameter("data_slider")) {
+            const bool sameHost = std::abs(p->getValue() - 0.5f) < 1e-6f;
             p->beginChangeGesture();
             p->setValueNotifyingHost(0.5f);
+            if (sameHost)
+                p->sendValueChangedMessageToListeners(0.5f);
             p->endChangeGesture();
             snap_.dataSlider7 = 64;
             markFrameDirty();

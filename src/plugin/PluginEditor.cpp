@@ -144,6 +144,7 @@ OpenAMSQ80Editor::OpenAMSQ80Editor(OpenAMSQ80Processor& processor)
 
 OpenAMSQ80Editor::~OpenAMSQ80Editor() {
     stopTimer();
+    stopBrowserAudition();
     releaseAllQwertyNotes();
     panel_.releaseAllInputs();
     deck_.releaseAllInputs();
@@ -153,6 +154,21 @@ OpenAMSQ80Editor::~OpenAMSQ80Editor() {
     patchBrowser_.reset();
     setConstrainer(nullptr);
     setLookAndFeel(nullptr);
+}
+
+void OpenAMSQ80Editor::stopBrowserAudition() {
+    ++auditionGen_;
+    if (auditionActive_) {
+        auditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    }
+}
+
+bool OpenAMSQ80Editor::isQwertyOrShortcutBlocked() const noexcept {
+    return isSettingsOpen()
+        || (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        || dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
 }
 
 void OpenAMSQ80Editor::setupTopBar() {
@@ -218,7 +234,14 @@ void OpenAMSQ80Editor::setupTopBar() {
     redoBtn_.onClick = [this]() { proc_.redoEdit(); refreshFromProcessorNow(); };
     deckBtn_.onClick = [this]() { setDeckExpanded(!proc_.isDeckExpanded()); };
     keysBtn_.onClick = [this]() { setKeybedVisible(!proc_.isKeybedVisible()); };
-    panicBtn_.onClick = [this]() { proc_.triggerPanic(); releaseAllQwertyNotes(); showStatusBanner("All Sound Off"); };
+    panicBtn_.onClick = [this]() {
+        stopBrowserAudition();
+        panel_.releaseAllInputs();
+        deck_.releaseAllInputs();
+        proc_.triggerPanic();
+        releaseAllQwertyNotes();
+        showStatusBanner("All Sound Off");
+    };
     settingsBtn_.onClick = [this]() { openSettingsDialog(); };
 }
 
@@ -354,6 +377,8 @@ void OpenAMSQ80Editor::setDeckExpanded(bool expanded) {
 }
 
 void OpenAMSQ80Editor::setKeybedVisible(bool visible) {
+    if (!visible)
+        releaseAllQwertyNotes();
     proc_.setKeybedVisible(visible);
     panel_.setKeybedVisible(visible);
     keysBtn_.setToggleState(visible, juce::dontSendNotification);
@@ -372,6 +397,7 @@ void OpenAMSQ80Editor::setZoomScale(float scale) {
 }
 
 void OpenAMSQ80Editor::openSettingsDialog() {
+    releaseAllQwertyNotes();
     closePatchBrowser();
     if (settingsDialog_ != nullptr) {
         settingsDialog_->setVisible(true);
@@ -416,6 +442,7 @@ bool OpenAMSQ80Editor::isSettingsOpen() const noexcept {
 }
 
 void OpenAMSQ80Editor::openPatchBrowser() {
+    releaseAllQwertyNotes();
     closeSettingsDialog();
     if (patchBrowser_ != nullptr) {
         proc_.rescanUserBanks();
@@ -429,6 +456,20 @@ void OpenAMSQ80Editor::openPatchBrowser() {
         proc_.selectBankPatch(r.bankId, r.slotIndex);
         refreshFromProcessorNow();
     };
+    cb.onAutoAudition = [this]() {
+        const auto gen = ++auditionGen_;
+        if (auditionActive_)
+            proc_.sendUiNoteOff(60);
+        proc_.sendUiNoteOn(60, 100);
+        auditionActive_ = true;
+        juce::Timer::callAfterDelay(260, [safe = juce::Component::SafePointer<OpenAMSQ80Editor>(this), gen]() {
+            if (safe == nullptr || safe->auditionGen_ != gen)
+                return;
+            safe->auditionActive_ = false;
+            safe->proc_.sendUiNoteOff(60);
+        });
+    };
+    cb.onStopAudition = [this]() { stopBrowserAudition(); };
     cb.onRevertPatch = [this]() { proc_.revertCurrentPatch(); refreshFromProcessorNow(); };
     cb.onInitPatch = [this]() { proc_.loadInitPatch(); refreshFromProcessorNow(); };
     cb.onMutatePatch = [this](float amt) { proc_.loadMutatedPatch(amt); refreshFromProcessorNow(); };
@@ -451,6 +492,7 @@ void OpenAMSQ80Editor::openPatchBrowser() {
 }
 
 void OpenAMSQ80Editor::closePatchBrowser() {
+    stopBrowserAudition();
     patchBrowser_.reset();
 }
 
@@ -572,8 +614,7 @@ void OpenAMSQ80Editor::processQwertyKeyStateForTest(int keyCode, bool down, bool
 }
 
 void OpenAMSQ80Editor::syncQwertyKeys() {
-    if (!isQwertyActive() || isSettingsOpen() || (patchBrowser_ != nullptr && patchBrowser_->isVisible())
-        || !hasKeyboardFocus(true)) {
+    if (!isQwertyActive() || isQwertyOrShortcutBlocked() || !hasKeyboardFocus(true)) {
         releaseAllQwertyNotes();
         return;
     }
@@ -595,13 +636,26 @@ void OpenAMSQ80Editor::syncQwertyKeys() {
     }
 }
 
+void OpenAMSQ80Editor::focusLost(FocusChangeType) {
+    releaseAllQwertyNotes();
+    panel_.releaseAllInputs();
+    deck_.releaseAllInputs();
+}
+
 bool OpenAMSQ80Editor::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::escapeKey) {
         if (isSettingsOpen()) { closeSettingsDialog(); return true; }
         if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { closePatchBrowser(); return true; }
+        stopBrowserAudition();
+        panel_.releaseAllInputs();
+        deck_.releaseAllInputs();
         proc_.triggerPanic();
         releaseAllQwertyNotes();
         return true;
+    }
+    if (isQwertyOrShortcutBlocked()) {
+        releaseAllQwertyNotes();
+        return false;
     }
     if (key == juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)) {
         proc_.undoEdit();

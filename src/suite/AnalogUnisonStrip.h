@@ -211,6 +211,7 @@ public:
 
     std::function<void(const juce::String &paramId, juce::Component &anchor, const juce::MouseEvent &e)> onParamContextMenu;
     std::function<void(juce::Component &anchor)> onAnalogMidiMenu;
+    std::function<void(const char *paramId)> onResetOverride;
     std::function<void(const char *label)> onUndoCheckpoint;
     std::function<juce::Font(float heightPx, bool mono)> fontProvider;
 
@@ -532,8 +533,10 @@ public:
         syncFromProcessor();
     }
 
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+            return;
         pressedItem_ = -1;
         const bool wasGesture = gestureOpen_;
         cancelActiveGesture();
@@ -546,11 +549,16 @@ public:
     {
         if (e.mods.isPopupMenu() || e.mods.isAltDown())
             return;
+        cancelActiveGesture();
+        pressedItem_ = -1;
         const int hit = hitTestItem(e.position);
         if (hit < 2)
             return;
         static constexpr float kDefaults[3] = {4.0f, 14.0f, 75.0f};
-        setParamWithGesture(paramIdForItem(hit), kDefaults[hit - 2]);
+        const char *pid = paramIdForItem(hit);
+        if (onResetOverride)
+            onResetOverride(pid);
+        setParamWithGesture(pid, kDefaults[hit - 2]);
         syncFromProcessor();
     }
 

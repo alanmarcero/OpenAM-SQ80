@@ -437,7 +437,9 @@ void Sq80EditorDeck::releaseAllInputs() {
     }
 }
 
-void Sq80EditorDeck::mouseUp(const juce::MouseEvent&) {
+void Sq80EditorDeck::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     releaseAllInputs();
 }
 
@@ -450,6 +452,7 @@ void Sq80EditorDeck::mouseDoubleClick(const juce::MouseEvent& e) {
         return;
     const auto& s = *slots_[static_cast<size_t>(idx)].spec;
     proc_.pushUndoSnapshot(s.id);
+    proc_.midiCc().clearOverride(s.id);
     setParamValue(s, s.defVal, true);
 }
 

@@ -175,10 +175,21 @@ public:
 
     std::uint32_t revision() const noexcept { return revision_.load(std::memory_order_relaxed); }
 
-    void clearOverride(juce::StringRef id) noexcept
+    bool hasOverride(juce::StringRef id) const noexcept
     {
-        if (auto *entry = find(id))
-            entry->clearOverride();
+        const auto *entry = find(id);
+        return entry != nullptr && std::isfinite(entry->binding.load(std::memory_order_relaxed).value);
+    }
+
+    bool clearOverride(juce::StringRef id) noexcept
+    {
+        if (auto *entry = find(id)) {
+            if (entry->clearOverride()) {
+                revision_.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+        }
+        return false;
     }
 
     void clearPerformance() noexcept
@@ -783,11 +794,17 @@ private:
                 clearOverride();
         }
 
-        void clearOverride() noexcept
+        bool clearOverride() noexcept
         {
             auto previous = binding.load();
-            while (std::isfinite(previous.value)
-                   && !binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {}
+            bool cleared = false;
+            while (std::isfinite(previous.value)) {
+                if (binding.compare_exchange_weak(previous, {previous.cc, kUnsetValue})) {
+                    cleared = true;
+                    break;
+                }
+            }
+            return cleared;
         }
 
         float effectiveValue() const noexcept
@@ -805,9 +822,15 @@ private:
 
     void setNormalizedParam(Entry &entry, float norm01)
     {
-        entry.clearOverride();
+        const float clamped = std::clamp(norm01, 0.0f, 1.0f);
+        const bool hadOverride = entry.clearOverride();
+        const bool sameHost = std::abs(entry.parameter.getValue() - clamped) < 1e-6f;
+        if (hadOverride)
+            revision_.fetch_add(1, std::memory_order_relaxed);
         entry.parameter.beginChangeGesture();
-        entry.parameter.setValueNotifyingHost(std::clamp(norm01, 0.0f, 1.0f));
+        entry.parameter.setValueNotifyingHost(clamped);
+        if (hadOverride && sameHost)
+            entry.parameter.sendValueChangedMessageToListeners(clamped);
         entry.parameter.endChangeGesture();
     }
 

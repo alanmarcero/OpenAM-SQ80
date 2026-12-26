@@ -735,6 +735,78 @@ int main() {
             };
             findAbCopy(*ed);
             check(abCopyBtn != nullptr && abCopyBtn->getWidth() >= 42, "Top-bar A>B button width >= 42 px");
+
+            // 16. Wave 2A/2B/2C/2D: JUCE 8 mouseUp, CC override reset at default, overlay QWERTY/Cmd+Z guards, keybed hide cleanup, and ROM label height >= 180.
+            auto* sqEd = static_cast<sq80_plugin::OpenAMSQ80Editor*>(ed.get());
+            auto& pnl = sqEd->panel();
+            auto& kb = pnl.keybed();
+            const juce::ModifierKeys leftMods(juce::ModifierKeys::leftButtonModifier);
+            const juce::ModifierKeys rightOnlyMods(juce::ModifierKeys::rightButtonModifier);
+            const auto t0 = juce::Time::getCurrentTime();
+            const auto k0 = kb.keyCentre(0);
+            kb.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), k0, leftMods,
+                                          1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, t0, k0, t0, 1, false));
+            juce::AudioBuffer<float> abuf(2, 128);
+            juce::MidiBuffer amidi;
+            proc->processBlock(abuf, amidi);
+            check((proc->readUiSnapshot().heldNotesLo & (1ull << 36)) != 0, "Wave 2A: keybed mouseDown triggers MIDI 36");
+            kb.mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), k0, rightOnlyMods,
+                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, t0, k0, t0, 1, false));
+            proc->processBlock(abuf, amidi);
+            check((proc->readUiSnapshot().heldNotesLo & (1ull << 36)) != 0,
+                  "Wave 2A: stray right-only mouseUp does not drop left-held key");
+            kb.mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), k0, leftMods,
+                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, t0, k0, t0, 1, false));
+            proc->processBlock(abuf, amidi);
+            check((proc->readUiSnapshot().heldNotesLo & (1ull << 36)) == 0,
+                  "Wave 2A: JUCE 8 leftButtonModifier mouseUp releases held key");
+
+            // Hiding keybed while a mouse key is held releases the note cleanly
+            kb.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), k0, leftMods,
+                                          1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, t0, k0, t0, 1, false));
+            proc->processBlock(abuf, amidi);
+            sqEd->setKeybedVisible(false);
+            proc->processBlock(abuf, amidi);
+            check((proc->readUiSnapshot().heldNotesLo & (1ull << 36)) == 0,
+                  "Wave 2C: setKeybedVisible(false) releases held mouse note");
+            sqEd->setKeybedVisible(true);
+
+            // CC override reset when host parameter is ALREADY at default
+            proc->midiCc().resetParamToDefault("master_vol");
+            proc->midiCc().assignCc("master_vol", 7);
+            proc->midiCc().applyCc(7, 16);
+            check(proc->midiCc().hasOverride("master_vol"), "Wave 2C: CC 7 creates override on master_vol");
+            proc->midiCc().resetParamToDefault("master_vol");
+            check(!proc->midiCc().hasOverride("master_vol"),
+                  "Wave 2C: resetParamToDefault clears CC override when host param was already at default");
+            proc->midiCc().assignCc("master_vol", -1);
+
+            // Opening Patch Browser releases held QWERTY note, blocks Cmd+Z, Esc closes overlay, and Settings ROM label height >= 180
+            sqEd->processQwertyKeyStateForTest('Z', true, false);
+            check(sqEd->heldQwertyCount() == 1, "Wave 2B: QWERTY 'Z' held");
+            sqEd->openPatchBrowser();
+            check(sqEd->heldQwertyCount() == 0, "Wave 2B: opening Patch Browser releases held QWERTY note");
+            check(!sqEd->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)),
+                  "Wave 2B: Cmd+Z blocked while Patch Browser is open");
+            check(sqEd->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
+                  "Wave 2C: Esc closes Patch Browser overlay");
+
+            sqEd->openSettingsDialog();
+            int maxRomLblH = 0;
+            std::function<void(juce::Component&)> scanRomLbl = [&](juce::Component& c) {
+                if (auto* lbl = dynamic_cast<juce::Label*>(&c))
+                    if (lbl->getText().contains("Expected:") && lbl->getText().contains("SHA-256:"))
+                        maxRomLblH = std::max(maxRomLblH, lbl->getHeight());
+                if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c))
+                    for (int ti = 0; ti < tabs->getNumTabs(); ++ti)
+                        if (auto* page = tabs->getTabContentComponent(ti))
+                            scanRomLbl(*page);
+                for (auto* ch : c.getChildren())
+                    scanRomLbl(*ch);
+            };
+            scanRomLbl(*sqEd);
+            sqEd->closeSettingsDialog();
+            check(maxRomLblH >= 180, "Wave 2D: ExtendedSettingsDialog Interface & HW ROM label height >= 180 px");
         }
     }
 

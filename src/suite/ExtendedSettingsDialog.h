@@ -450,19 +450,20 @@ private:
                 "SHA-256: " + hwInfo_.sha256 + "\n"
                 "Telemetry: " + hwInfo_.dspTelemetry;
             auto *romLbl = page->make<juce::Label>(juce::String(), details);
-            romLbl->setBounds(rx, 36, 345, 148);
+            romLbl->setFont(juce::FontOptions(11.5f));
+            romLbl->setBounds(rx, 34, 345, 186);
             romLbl->setJustificationType(juce::Justification::topLeft);
 
             auto *brBtn = page->make<NoMenuBtn>("Load ROM...");
-            brBtn->setBounds(rx, 192, 105, 24);
+            brBtn->setBounds(rx, 226, 105, 24);
             brBtn->onClick = [this]() { if (hwInfo_.onBrowseRom) hwInfo_.onBrowseRom(); };
 
             auto *bkBtn = page->make<NoMenuBtn>("Backup NVRAM");
-            bkBtn->setBounds(rx + 112, 192, 112, 24);
+            bkBtn->setBounds(rx + 112, 226, 112, 24);
             bkBtn->onClick = [this]() { if (hwInfo_.onBackupNvram) hwInfo_.onBackupNvram(); };
 
             auto *rsBtn = page->make<NoMenuBtn>("Restore NVRAM");
-            rsBtn->setBounds(rx + 230, 192, 112, 24);
+            rsBtn->setBounds(rx + 230, 226, 112, 24);
             rsBtn->onClick = [this]() { if (hwInfo_.onRestoreNvram) hwInfo_.onRestoreNvram(); };
         }
         return page;

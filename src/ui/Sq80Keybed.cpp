@@ -138,7 +138,9 @@ void Sq80Keybed::mouseDrag(const juce::MouseEvent& e) {
     repaint();
 }
 
-void Sq80Keybed::mouseUp(const juce::MouseEvent&) {
+void Sq80Keybed::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     releaseMouseNote();
 }
 

@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
 
     bool noRom = false;
     bool selfTestOnly = false;
+    juce::String settingsHwOut;
     juce::String romArg;
     juce::String outArg = "shots";
 
@@ -61,6 +62,7 @@ int main(int argc, char** argv) {
         const juce::String a(argv[i]);
         if (a == "--norom") { noRom = true; continue; }
         if (a == "--self-test") { selfTestOnly = true; continue; }
+        if (a == "--settings-hw" && i + 1 < argc) { settingsHwOut = argv[++i]; continue; }
         if (a == "--rom" && i + 1 < argc) { romArg = argv[++i]; continue; }
         if (a == "--out" && i + 1 < argc) { outArg = argv[++i]; continue; }
     }
@@ -107,6 +109,26 @@ int main(int argc, char** argv) {
         }
         if (selfTestOnly)
             std::cout << "[OK] Self-test complete (romLoaded=" << (proc->isRomLoaded() ? 1 : 0) << ")\n";
+
+        if (settingsHwOut.isNotEmpty()) {
+            editor->setDeckExpanded(false);
+            editor->setKeybedVisible(true);
+            editor->setSize(1440, collapsedH);
+            editor->openSettingsDialog();
+            editor->resized();
+            std::function<void(juce::Component&)> selectHwTab = [&](juce::Component& c) {
+                if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c))
+                    for (int ti = 0; ti < tabs->getNumTabs(); ++ti)
+                        if (tabs->getTabNames()[ti].containsIgnoreCase("Interface"))
+                            tabs->setCurrentTabIndex(ti, false);
+                for (auto* ch : c.getChildren())
+                    selectHwTab(*ch);
+            };
+            selectHwTab(*editor);
+            savePng(renderComponent(*editor, 1.0f), juce::File(settingsHwOut));
+            tmpDir.deleteRecursively();
+            return exitCode;
+        }
 
         if (!selfTestOnly) {
             const juce::File outDir(outArg);

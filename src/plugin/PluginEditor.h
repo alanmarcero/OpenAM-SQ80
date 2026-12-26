@@ -48,6 +48,7 @@ public:
     void fileDragEnter(const juce::StringArray& files, int x, int y) override;
     void fileDragExit(const juce::StringArray& files) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
+    void focusLost(FocusChangeType cause) override;
     bool keyPressed(const juce::KeyPress& key) override;
 
 private:
@@ -81,6 +82,8 @@ private:
     void showStatusBanner(const juce::String& text);
     void syncQwertyKeys();
     void releaseAllQwertyNotes();
+    void stopBrowserAudition();
+    bool isQwertyOrShortcutBlocked() const noexcept;
     void showParamContextMenu(const char* paramId, juce::Rectangle<int> screenRect);
 
     void browseLoadRom();
@@ -149,6 +152,8 @@ private:
     int lastPatchIdx_ = -1;
     juce::String statusBanner_;
     int statusTicks_ = 0;
+    bool auditionActive_ = false;
+    std::uint64_t auditionGen_ = 0;
     std::array<bool, 25> qwertyDown_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAMSQ80Editor)
