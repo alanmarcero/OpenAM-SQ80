@@ -327,6 +327,39 @@ int main() {
                 const bool firstKept = press(sq80::Sq80Button::SoftTop1) == "BMANUS" && f->readUiSnapshot().patch.vcfFreq != 32;
                 const bool editStored = press(sq80::Sq80Button::SoftTop2) == "BMODTH" && f->readUiSnapshot().patch.vcfFreq == 32;
                 check(firstKept && editStored, "After a faceplate program select, a deck edit changes that program and not the one before");
+
+                // SQ80-c7: Import a cartridge bank into CART A, switch back to internal bank, select a CART A
+                // program on the SQ-80 faceplate (CartA + SoftTop2), and verify active bank/program/toolbar sync
+                // without overwriting internal OSRAM patches.
+                const auto cartFile = tmpDir.getChildFile("test_cart_a.syx");
+                f->selectBankPatch("sq80_factory", 0);
+                check(f->exportCurrentBankSysex(cartFile), "Exported factory bank for CART A test");
+                juce::String cartMsg;
+                check(f->importSysexFile(cartFile, cartMsg, "cart_a"), "Imported CART A bank");
+                f->selectBankPatch("sq80_alan_m", 0);
+                pump(40);
+                check(f->currentBankId() == "sq80_alan_m" && f->currentPatchIndex() == 0,
+                      "Returned to internal bank sq80_alan_m before faceplate CartA press");
+                press(sq80::Sq80Button::CartA);
+                const std::string cartSel = press(sq80::Sq80Button::SoftTop2);
+                std::unique_ptr<sq80_plugin::OpenAMSQ80Editor> fEd(
+                    static_cast<sq80_plugin::OpenAMSQ80Editor*>(f->createEditor()));
+                fEd->refreshFromProcessorNow();
+                bool foundPatchBtn = false;
+                for (auto* stg : fEd->getChildren()) {
+                    for (auto* ch : stg->getChildren()) {
+                        if (auto* b = dynamic_cast<juce::Button*>(ch); b != nullptr && b->getButtonText() == "02 MALLET")
+                            foundPatchBtn = true;
+                    }
+                }
+                fEd.reset();
+                check(f->currentBankId() == "sq80_cart_a" && f->currentPatchIndex() == 1
+                          && cartSel == "MALLET" && foundPatchBtn,
+                      "Faceplate CartA + SoftTop2 updates active bank to sq80_cart_a, patch MALLET, and toolbar 02 MALLET");
+                press(sq80::Sq80Button::Internal);
+                const std::string backInt = press(sq80::Sq80Button::SoftTop1);
+                check(f->currentBankId() == "sq80_alan_m" && f->currentPatchIndex() == 0 && backInt == "BMANUS",
+                      "Faceplate Internal + SoftTop1 returns to sq80_alan_m slot 0 with intact BMANUS OSRAM");
             } else {
                 std::cout << "  SKIP the ROM CC 123 and CC 120 check (no dump dir found)\n";
             }
@@ -675,6 +708,33 @@ int main() {
                       "Legacy v1.0.3 state preserves ENV4 L1..L3 plain 0..63 values and CC sweep");
                 proc->midiCc().assignCc("env4_l2", -1);
             }
+        }
+
+        // 15. ATC1-c11 formatted direct value entry & SHOT-SUITE-a toolbar A>B width.
+        {
+            check(proc->midiCc().applyDirectValueText("osc1_wave", "SAW")
+                      && std::lround(proc->apvts().getRawParameterValue("osc1_wave")->load()) == 0,
+                  "applyDirectValueText parses wave name 'SAW'");
+            check(proc->midiCc().applyDirectValueText("env4_l2", "-32")
+                      && std::lround(proc->apvts().getRawParameterValue("env4_l2")->load()) == -32,
+                  "applyDirectValueText parses signed int '-32'");
+            check(proc->midiCc().applyDirectValueText("master_vol", "50%")
+                      && std::abs(proc->apvts().getRawParameterValue("master_vol")->load() - 0.50f) < 0.02f,
+                  "applyDirectValueText parses '50%' on master_vol");
+            check(proc->midiCc().applyDirectValueText("openam_unison_detune", "22.5 ct")
+                      && std::abs(proc->apvts().getRawParameterValue("openam_unison_detune")->load() - 22.5f) < 0.2f,
+                  "applyDirectValueText parses '22.5 ct' on openam_unison_detune");
+
+            std::unique_ptr<juce::AudioProcessorEditor> ed(proc->createEditor());
+            juce::Button* abCopyBtn = nullptr;
+            std::function<void(juce::Component&)> findAbCopy = [&](juce::Component& c) {
+                if (auto* b = dynamic_cast<juce::Button*>(&c); b != nullptr && b->getButtonText() == "A>B")
+                    abCopyBtn = b;
+                for (auto* ch : c.getChildren())
+                    findAbCopy(*ch);
+            };
+            findAbCopy(*ed);
+            check(abCopyBtn != nullptr && abCopyBtn->getWidth() >= 42, "Top-bar A>B button width >= 42 px");
         }
     }
 

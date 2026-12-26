@@ -230,6 +230,8 @@ private:
     const StoredBank* findBank(const juce::String& id) const noexcept;
     StoredBank* findBankMut(const juce::String& id) noexcept;
     void seedInternalBankLocked(const StoredBank& bank, bool writeBoard) noexcept;
+    void syncBoardCartridgeLocked() noexcept;
+    void ensureCartBankFromRaw(const juce::String& bankId, const juce::String& label, const std::vector<uint8_t>& raw);
 
     ProcessorOptions opts_;
     juce::AudioProcessorValueTreeState apvts_;
@@ -262,6 +264,7 @@ private:
 
     std::vector<StoredBank> banks_;
     juce::String currentBankId_{"sq80_alan_m"};
+    juce::String lastInternalBankId_{"sq80_alan_m"};
     int currentPatchIdx_ = 0;
     sq80::RawPatch currentRawPatch_{};
     std::vector<uint8_t> cartARaw_;
@@ -302,6 +305,7 @@ private:
     int rtDataSlider7_ = 64;
     int rtLastDataSliderCc7_ = -1;
     int rtCurrentSlot_ = 0;
+    int rtCurrentProgram_ = 0;
     uint8_t rtLastFwProgram_ = 0u;
     int rtNrpnMsb_ = 127;
     int rtNrpnLsb_ = 127;

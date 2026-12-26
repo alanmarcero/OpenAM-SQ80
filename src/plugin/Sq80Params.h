@@ -136,13 +136,25 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     for (const auto& s : patchSpecs()) {
         const bool isMeta = (std::strcmp(s.id, "mode_sync") == 0 || std::strcmp(s.id, "mode_am") == 0);
+        const Spec* specPtr = &s;
         layout.add(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{s.id, 1}, juce::String(s.id), s.minVal, s.maxVal, s.defVal,
-            juce::AudioParameterIntAttributes().withMeta(isMeta)));
+            juce::AudioParameterIntAttributes()
+                .withMeta(isMeta)
+                .withStringFromValueFunction([specPtr](int v, int) { return formatValue(*specPtr, v); })));
     }
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"master_vol", 1}, "Master Volume",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.80f));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.80f,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; })
+            .withValueFromStringFunction([](const juce::String& s) {
+                const auto clean = s.trim();
+                if (clean.endsWithChar('%'))
+                    return clean.dropLastCharacters(1).trim().getFloatValue() * 0.01f;
+                const float raw = clean.getFloatValue();
+                return (raw > 1.0f) ? (raw * 0.01f) : raw;
+            })));
     layout.add(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{"data_slider", 1}, "Data Entry", 0, 127, 64));
     layout.add(suite::createAnalogUnisonParamGroup());

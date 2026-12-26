@@ -352,23 +352,31 @@ bool OpenAMSQ80Processor::commitRomSet(const sq80::Sq80RomSet& set, const juce::
         board_->loadRomSet(set);
         board_->bootUntilReady(5000);
         board_->setSysexEnabled(true);
+        syncBoardCartridgeLocked();
+        const bool activeIsCartA = (currentBankId_ == "sq80_cart_a");
+        const bool activeIsCartB = (currentBankId_ == "sq80_cart_b");
+        if (const auto* intBank = findBank((activeIsCartA || activeIsCartB) ? lastInternalBankId_ : currentBankId_);
+            intBank != nullptr && intBank->patches.size() == sq80::kBankPatchCount) {
+            seedInternalBankLocked(*intBank, true);
+        }
         if (const auto* activeBank = findBank(currentBankId_);
-            activeBank != nullptr && activeBank->patches.size() == sq80::kBankPatchCount) {
-            seedInternalBankLocked(*activeBank, true);
-            const int slot = std::clamp(currentPatchIdx_, 0, static_cast<int>(sq80::kBankPatchCount) - 1);
-            const uint8_t bounceSlot = static_cast<uint8_t>((slot + 1) % static_cast<int>(sq80::kBankPatchCount));
+            activeBank != nullptr && !activeBank->patches.empty()) {
+            const int slot = std::clamp(currentPatchIdx_, 0, static_cast<int>(activeBank->patches.size()) - 1) % 40;
+            const int hwProg = activeIsCartA ? (40 + slot) : (activeIsCartB ? (80 + slot) : slot);
+            const uint8_t bounceProg = static_cast<uint8_t>((slot + 1) % static_cast<int>(sq80::kBankPatchCount));
             board_->sendMidiByte(0xC0u);
-            board_->sendMidiByte(bounceSlot);
+            board_->sendMidiByte(bounceProg);
             board_->stepCycles(80000, true);
             board_->writeEditBuffer(activeBank->patches[static_cast<size_t>(slot)].data());
             board_->sendMidiByte(0xC0u);
-            board_->sendMidiByte(static_cast<uint8_t>(slot));
+            board_->sendMidiByte(static_cast<uint8_t>(hwProg));
             board_->stepCycles(240000, true);
+            rtCurrentSlot_ = slot;
+            rtCurrentProgram_ = hwProg;
+            rtLastFwProgram_ = static_cast<uint8_t>(hwProg);
         }
         board_->readEditBuffer(rtLastEditBuf_.data());
         hwEngine_.prepare(sampleRate_);
-        if (!cartARaw_.empty())
-            board_->setCartridge(cartARaw_);
     }
     romLoaded_.store(true, std::memory_order_release);
 
@@ -466,13 +474,14 @@ bool OpenAMSQ80Processor::importSysexFile(const juce::File& file, juce::String& 
         cartALoaded_.store(true, std::memory_order_release);
         patchManager_.setCartridgePath("cart_a", file.getFullPathName());
         std::lock_guard<std::mutex> lk(boardMutex_);
-        if (board_->romLoaded())
-            board_->setCartridge(cartARaw_);
+        syncBoardCartridgeLocked();
     }
     if (isCartB) {
         cartBRaw_.assign(data, data + sz);
         cartBLoaded_.store(true, std::memory_order_release);
         patchManager_.setCartridgePath("cart_b", file.getFullPathName());
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        syncBoardCartridgeLocked();
     }
     rebuildPatchManager();
     selectBankPatch(bankId, 0);
@@ -542,12 +551,19 @@ void OpenAMSQ80Processor::selectBankPatch(const juce::String& bankId, int slotId
 
     syncApvtsFromPatch(unpacked);
     const bool romReady = romLoaded_.load(std::memory_order_acquire);
+    const bool isCartA = (bank->id == "sq80_cart_a");
+    const bool isCartB = (bank->id == "sq80_cart_b");
+    if (!isCartA && !isCartB)
+        lastInternalBankId_ = bank->id;
     const bool isInternalBank = (bank->id == "sq80_alan_m" || bank->id == "sq80_factory");
+    const int slot = clamped % 40;
+    const int hwProg = isCartA ? (40 + slot) : (isCartB ? (80 + slot) : slot);
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
-        if (bankChanged && bank->patches.size() == sq80::kBankPatchCount)
+        if (!isCartA && !isCartB && bankChanged && bank->patches.size() == sq80::kBankPatchCount)
             seedInternalBankLocked(*bank, board_->romLoaded());
-        rtCurrentSlot_ = clamped % 40;
+        rtCurrentSlot_ = slot;
+        rtCurrentProgram_ = hwProg;
         rtLastEditBuf_ = currentRawPatch_;
         standalone_.setPatch(unpacked);
         refreshFallbackVfdLocked();
@@ -556,8 +572,8 @@ void OpenAMSQ80Processor::selectBankPatch(const juce::String& bankId, int slotId
     if (romReady) {
         UiCmd cmd;
         cmd.type = UiCmd::Type::SelectProgram;
-        cmd.a = static_cast<uint8_t>(clamped % 40);
-        cmd.b = isInternalBank ? 0u : 1u;
+        cmd.a = static_cast<uint8_t>(hwProg);
+        cmd.b = (isCartA || isCartB) ? 2u : (isInternalBank ? 0u : 1u);
         cmd.raw = currentRawPatch_;
         uiQueue_.push(cmd);
     }
@@ -681,9 +697,21 @@ bool OpenAMSQ80Processor::consumeBoardPatchChanged(sq80::Sq80Patch& outPatch) no
 
 void OpenAMSQ80Processor::syncPendingMidiProgramMessageThread() {
     const int pc = pendingMidiPcSlot_.exchange(-1, std::memory_order_acq_rel);
-    if (pc < 0)
+    if (pc < 0 || pc >= 120)
         return;
-    currentPatchIdx_ = pc;
+    const int bankGroup = pc / 40;
+    const int slot = pc % 40;
+    if (bankGroup == 1 && findBank("sq80_cart_a") != nullptr) {
+        currentBankId_ = "sq80_cart_a";
+    } else if (bankGroup == 2 && findBank("sq80_cart_b") != nullptr) {
+        currentBankId_ = "sq80_cart_b";
+    } else if (bankGroup == 0 && (currentBankId_ == "sq80_cart_a" || currentBankId_ == "sq80_cart_b")) {
+        if (findBank(lastInternalBankId_) != nullptr)
+            currentBankId_ = lastInternalBankId_;
+        else
+            currentBankId_ = findBank("sq80_alan_m") != nullptr ? "sq80_alan_m" : "sq80_factory";
+    }
+    currentPatchIdx_ = slot;
     std::lock_guard<std::mutex> lk(boardMutex_);
     refreshFallbackVfdLocked();
     publishSnapshot(romLoaded_.load(std::memory_order_acquire));
@@ -945,24 +973,29 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                 rtHeldHi_ = 0u;
                 break;
             case UiCmd::Type::SelectProgram:
-                rtCurrentSlot_ = cmd.a % 40;
+                rtCurrentProgram_ = std::min<int>(cmd.a, 119);
+                rtCurrentSlot_ = rtCurrentProgram_ % 40;
+                rtLastFwProgram_ = static_cast<uint8_t>(rtCurrentProgram_);
                 rtLastEditBuf_ = cmd.raw;
                 standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
                 if (romReady) {
                     const size_t slotOff = sq80::Sq80Board::kInternalPatchesAddr
                                          + static_cast<size_t>(rtCurrentSlot_) * sq80::kPatchSize;
-                    if (cmd.b != 0u) {
-                        std::memcpy(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize);
-                    } else if (rtCurrentSlot_ < rtFactoryPatchCount_) {
-                        std::memcpy(board_->osRam().data() + slotOff,
-                                    rtFactoryPatches_[static_cast<size_t>(rtCurrentSlot_)].data(),
-                                    sq80::kPatchSize);
+                    bool hasDiff = true;
+                    if (cmd.b != 2u) {
+                        if (cmd.b != 0u) {
+                            std::memcpy(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize);
+                        } else if (rtCurrentSlot_ < rtFactoryPatchCount_) {
+                            std::memcpy(board_->osRam().data() + slotOff,
+                                        rtFactoryPatches_[static_cast<size_t>(rtCurrentSlot_)].data(),
+                                        sq80::kPatchSize);
+                        }
+                        hasDiff = std::memcmp(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize) != 0;
                     }
                     // Wait for the 6809E to apply 0xC0 before overlaying locked edits onto $0D30.
                     board_->readEditBuffer(rtPrePcEditBuf_.data());
                     board_->sendMidiByte(0xC0u);
-                    board_->sendMidiByte(static_cast<uint8_t>(rtCurrentSlot_));
-                    const bool hasDiff = std::memcmp(board_->osRam().data() + slotOff, cmd.raw.data(), sq80::kPatchSize) != 0;
+                    board_->sendMidiByte(static_cast<uint8_t>(cmd.b == 2u ? rtCurrentProgram_ : rtCurrentSlot_));
                     rtPendingPc_ = hasDiff;
                     if (hasDiff) {
                         rtPendingPcRaw_ = cmd.raw;
@@ -976,9 +1009,11 @@ void OpenAMSQ80Processor::drainUiCommandsRt(bool romReady) noexcept {
                 standalone_.setPatch(sq80::unpackPatch(cmd.raw.data()));
                 if (romReady) {
                     board_->writeEditBuffer(cmd.raw.data());
-                    std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
-                                + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
-                                cmd.raw.data(), sq80::kPatchSize);
+                    if (rtCurrentProgram_ < 40) {
+                        std::memcpy(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                                    + static_cast<size_t>(rtCurrentSlot_ % 40) * sq80::kPatchSize,
+                                    cmd.raw.data(), sq80::kPatchSize);
+                    }
                 }
                 break;
         }
@@ -1282,12 +1317,19 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const uint8_t fwProgram = board_->osRam()[sq80::Sq80Board::kCurrentProgramAddr];
         if (fwProgram != rtLastFwProgram_) {
             rtLastFwProgram_ = fwProgram;
-            if (fwProgram < 40u && fwProgram != rtCurrentSlot_) {
+            if (fwProgram < 120u && static_cast<int>(fwProgram) != rtCurrentProgram_) {
                 rtPendingPc_ = false;
-                rtCurrentSlot_ = fwProgram;
-                pendingMidiPcSlot_.store(fwProgram, std::memory_order_release);
-                board_->writeEditBuffer(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
-                                        + static_cast<size_t>(fwProgram) * sq80::kPatchSize);
+                rtCurrentProgram_ = static_cast<int>(fwProgram);
+                rtCurrentSlot_ = rtCurrentProgram_ % 40;
+                pendingMidiPcSlot_.store(rtCurrentProgram_, std::memory_order_release);
+                if (fwProgram < 40u) {
+                    board_->writeEditBuffer(board_->osRam().data() + sq80::Sq80Board::kInternalPatchesAddr
+                                            + static_cast<size_t>(fwProgram) * sq80::kPatchSize);
+                } else {
+                    const size_t cartOff = static_cast<size_t>(fwProgram - 40u) * sq80::kPatchSize;
+                    if (cartOff + sq80::kPatchSize <= board_->cartRom().size())
+                        board_->writeEditBuffer(board_->cartRom().data() + cartOff);
+                }
             }
         }
         sq80::RawPatch curEdit{};
@@ -1683,6 +1725,7 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
             const auto* d = static_cast<const uint8_t*>(mb.getData());
             cartARaw_.assign(d, d + mb.getSize());
             cartALoaded_.store(true, std::memory_order_release);
+            ensureCartBankFromRaw("sq80_cart_a", "CART A: Restored", cartARaw_);
         }
     }
     const auto cartBB64 = xml->getStringAttribute("cartBB64");
@@ -1692,8 +1735,13 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
             const auto* d = static_cast<const uint8_t*>(mb.getData());
             cartBRaw_.assign(d, d + mb.getSize());
             cartBLoaded_.store(true, std::memory_order_release);
+            ensureCartBankFromRaw("sq80_cart_b", "CART B: Restored", cartBRaw_);
         }
     }
+    if (!cartARaw_.empty() || !cartBRaw_.empty())
+        rebuildPatchManager();
+    if (currentBankId_ != "sq80_cart_a" && currentBankId_ != "sq80_cart_b")
+        lastInternalBankId_ = currentBankId_;
 
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
@@ -1706,13 +1754,16 @@ void OpenAMSQ80Processor::setStateInformation(const void* data, int sizeInBytes)
                 restoredOsRam = true;
             }
         }
-        if (const auto* activeBank = findBank(currentBankId_);
+        if (const auto* activeBank = findBank((currentBankId_ == "sq80_cart_a" || currentBankId_ == "sq80_cart_b")
+                                                  ? lastInternalBankId_
+                                                  : currentBankId_);
             activeBank != nullptr && activeBank->patches.size() == sq80::kBankPatchCount) {
             seedInternalBankLocked(*activeBank, !restoredOsRam && board_->romLoaded());
         }
-        if (!cartARaw_.empty() && board_->romLoaded())
-            board_->setCartridge(cartARaw_);
+        syncBoardCartridgeLocked();
         rtCurrentSlot_ = std::max(0, currentPatchIdx_) % 40;
+        rtCurrentProgram_ = (currentBankId_ == "sq80_cart_a") ? (40 + rtCurrentSlot_)
+                          : (currentBankId_ == "sq80_cart_b" ? (80 + rtCurrentSlot_) : rtCurrentSlot_);
         rtLastEditBuf_ = currentRawPatch_;
         standalone_.setPatch(sq80::unpackPatch(currentRawPatch_.data()));
         refreshFallbackVfdLocked();
@@ -1787,6 +1838,66 @@ void OpenAMSQ80Processor::seedInternalBankLocked(const StoredBank& bank, bool wr
     }
     if (writeBoard && n == sq80::kBankPatchCount)
         board_->writeInternalBank(rawBank.data());
+}
+
+void OpenAMSQ80Processor::ensureCartBankFromRaw(const juce::String& bankId,
+                                                const juce::String& label,
+                                                const std::vector<uint8_t>& raw) {
+    if (raw.empty())
+        return;
+    auto patches = sq80::extractPatchesFromSysexBuffer(raw.data(), raw.size());
+    if (patches.empty() && raw.size() >= sq80::kBankRawSize
+        && (raw.size() == 8192u || raw.size() == 16384u || raw.size() == 32768u)) {
+        for (size_t i = 0u; i + sq80::kPatchSize <= std::min<size_t>(raw.size(), sq80::kBankRawSize * 2u); i += sq80::kPatchSize) {
+            sq80::RawPatch rp{};
+            std::memcpy(rp.data(), raw.data() + i, sq80::kPatchSize);
+            patches.push_back(rp);
+        }
+    }
+    if (patches.empty())
+        return;
+    if (auto* existing = findBankMut(bankId)) {
+        existing->patches = std::move(patches);
+        return;
+    }
+    StoredBank sb;
+    sb.id = bankId;
+    sb.name = label;
+    sb.kind = suite::BankKind::Cartridge;
+    sb.patches = std::move(patches);
+    banks_.push_back(std::move(sb));
+}
+
+void OpenAMSQ80Processor::syncBoardCartridgeLocked() noexcept {
+    const bool hasA = cartALoaded_.load(std::memory_order_acquire);
+    const bool hasB = cartBLoaded_.load(std::memory_order_acquire);
+    if (!hasA && !hasB) {
+        board_->clearCartridge();
+        return;
+    }
+    std::vector<uint8_t> img(sq80::Sq80Board::kCartBankSize, 0x00u);
+    const auto initRaw = sq80::packPatch(sq80::makeInitPatch());
+    for (size_t i = 0u; i < sq80::kBankPatchCount; ++i) {
+        std::memcpy(img.data() + i * sq80::kPatchSize, initRaw.data(), sq80::kPatchSize);
+        std::memcpy(img.data() + 0x0FF0u + i * sq80::kPatchSize, initRaw.data(), sq80::kPatchSize);
+    }
+    if (const auto* ca = findBank("sq80_cart_a")) {
+        const size_t n = std::min(ca->patches.size(), sq80::kBankPatchCount);
+        for (size_t i = 0u; i < n; ++i)
+            std::memcpy(img.data() + i * sq80::kPatchSize, ca->patches[i].data(), sq80::kPatchSize);
+    }
+    if (const auto* cb = findBank("sq80_cart_b")) {
+        const size_t n = std::min(cb->patches.size(), sq80::kBankPatchCount);
+        for (size_t i = 0u; i < n; ++i)
+            std::memcpy(img.data() + 0x0FF0u + i * sq80::kPatchSize, cb->patches[i].data(), sq80::kPatchSize);
+    }
+    // SQ-80 OS v1.80 ($EB32 + $BB75): IP2=1, $3FFF=0x01, $3FFE=0x00 (Cart A), $3FFD=0x00 (Cart B enabled -> $00BC=119).
+    img[0x1FFDu] = hasB ? 0x00u : 0xFFu;
+    img[0x1FFEu] = 0x00u;
+    img[0x1FFFu] = 0x01u;
+    board_->setCartridge(img);
+    if (board_->romLoaded())
+        board_->stepCycles(40000, true);
 }
 
 juce::AudioProcessorEditor* OpenAMSQ80Processor::createEditor() {

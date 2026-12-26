@@ -344,7 +344,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(42));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -427,15 +427,59 @@ private:
     bool showPostFx_ = true;
     bool showKbToggle_ = true;
 
-    juce::TextButton prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
-    juce::TextButton undoBtn_{"<-"}, redoBtn_{"->"};
-    juce::TextButton abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::Slider volSlider_;
-    juce::TextButton limBtn_{"SOFT"};
+    struct NoMenuBtn final : juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
+                juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::TextButton::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::TextButton::mouseUp(e);
+        }
+        bool menuGesture_ = false;
+    };
+
+    struct NoMenuSlider final : juce::Slider
+    {
+        using juce::Slider::Slider;
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
+                juce::Slider::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::Slider::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::Slider::mouseUp(e);
+        }
+        bool menuGesture_ = false;
+    };
+
+    NoMenuBtn prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
+    NoMenuBtn undoBtn_{"<-"}, redoBtn_{"->"};
+    NoMenuBtn abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
+    NoMenuBtn panicBtn_{"PANIC"};
+    NoMenuSlider volSlider_;
+    NoMenuBtn limBtn_{"SOFT"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
-    juce::TextButton fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
+    NoMenuBtn fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
     juce::ComboBox zoomBox_;
 
     juce::Rectangle<int> meterBounds_;

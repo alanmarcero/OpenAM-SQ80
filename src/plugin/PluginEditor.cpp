@@ -269,7 +269,7 @@ void OpenAMSQ80Editor::layoutStage() {
     place(saveSyxBtn_, 66, 8);
     place(abABtn_, 22, 2);
     place(abBBtn_, 22, 2);
-    place(abCopyBtn_, 32, 6);
+    place(abCopyBtn_, 42, 6);
     place(undoBtn_, 42, 2);
     place(redoBtn_, 42, 8);
 
@@ -493,6 +493,8 @@ void OpenAMSQ80Editor::refreshFromProcessorNow() {
         lastPatchIdx_ = pi;
         patchBtn_.setButtonText(label);
     }
+    if (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+        patchBrowser_->setCurrentPatchUri(proc_.currentBankId() + "::" + juce::String(pi), false);
 
     const int ab = proc_.activeAbSlot();
     abABtn_.setToggleState(ab == 0, juce::dontSendNotification);

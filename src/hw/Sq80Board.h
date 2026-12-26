@@ -132,6 +132,7 @@ public:
     void clearCartridge() noexcept;
     void setCartridgeBank(int bank) noexcept { cartBank_ = (bank > 0) ? bank : 0; }
     bool cartridgeInserted() const noexcept { return !cartRom_.empty(); }
+    const std::vector<uint8_t>& cartRom() const noexcept { return cartRom_; }
 
     // Direct OSRAM / patch inspection and persistence.
     std::array<uint8_t, kOsRamSize>& osRam() noexcept { return osram_; }

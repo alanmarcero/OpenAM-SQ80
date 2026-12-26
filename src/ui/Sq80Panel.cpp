@@ -1286,9 +1286,9 @@ void Sq80Panel::paintStatusStrip(juce::Graphics& g, juce::Graphics* emissive) co
 
     // Engine spec readout
     g.setColour(juce::Colour(0xff9aa1a7));
-    g.setFont(Sq80Fonts::make(Sq80Fonts::mono(), 9.0f));
+    g.setFont(Sq80Fonts::make(Sq80Fonts::mono(), 9.8f));
     g.drawText("8-VOICE  6809E / ES5503 / 8x CEM3379", 614, static_cast<int>(sy + 6.0f),
-               260, 16, juce::Justification::centredLeft);
+               284, 16, juce::Justification::centredLeft);
 
     // Cart A / B badges
     const auto drawPill = [&](juce::Rectangle<float> pr, const juce::String& txt, bool active, juce::Colour col) {
@@ -1297,22 +1297,22 @@ void Sq80Panel::paintStatusStrip(juce::Graphics& g, juce::Graphics* emissive) co
         g.setColour(active ? col : juce::Colour(0xff383e44));
         g.drawRoundedRectangle(pr, 3.0f, 0.9f);
         g.setColour(active ? kLegendInk : juce::Colour(0xff959ca2));
-        g.setFont(Sq80Fonts::make(Sq80Fonts::mono(), 8.8f));
+        g.setFont(Sq80Fonts::make(Sq80Fonts::mono(), 9.8f));
         g.drawText(txt, pr.toNearestInt(), juce::Justification::centred);
     };
-    drawPill({914.0f, sy + 5.0f, 58.0f, 18.0f}, "CART A", snap_.cartALoaded, kCyan);
-    drawPill({978.0f, sy + 5.0f, 58.0f, 18.0f}, "CART B", snap_.cartBLoaded, kCyan);
+    drawPill({914.0f, sy + 4.5f, 58.0f, 19.0f}, "CART A", snap_.cartALoaded, kCyan);
+    drawPill({978.0f, sy + 4.5f, 58.0f, 19.0f}, "CART B", snap_.cartBLoaded, kCyan);
 
     // Clickable ROM / firmware badge (always accented: cyan when loaded, amber when in synth fallback)
     drawPill(romBadgeRect_, juce::String(snap_.romVersion), true,
              snap_.romLoaded ? kVfdCyan : juce::Colour(0xffe09c38));
 
     // DAC mode pill
-    drawPill({1250.0f, sy + 5.0f, 92.0f, 18.0f},
+    drawPill({1250.0f, sy + 4.5f, 92.0f, 19.0f},
              snap_.authenticDac ? "ZOH 38.5k" : "INTERP", snap_.authenticDac, kSilver);
 
     // Patch name pill
-    drawPill({1350.0f, sy + 5.0f, 74.0f, 18.0f},
+    drawPill({1350.0f, sy + 4.5f, 74.0f, 19.0f},
              juce::String(snap_.patchName).trim(), true, kCrimsonHi);
 }
 
@@ -1423,7 +1423,7 @@ void Sq80Panel::paint(juce::Graphics& g) {
         hasPaintedOnce_ = true;
     }
 
-    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+    g.setImageResamplingQuality(juce::Graphics::mediumResamplingQuality);
     g.drawImage(frameBuffer_, 0.0f, 0.0f, static_cast<float>(kLogicalW), static_cast<float>(lh), 0, 0, pw, ph);
 }
 

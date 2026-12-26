@@ -44,7 +44,7 @@ void Sq80Board::reset(bool preserveOsRam) noexcept {
 
     // Keep IP2 = 0 when no cartridge is inserted ($8314 jumps $2000 if IP2==1 && $3FFF==$55).
     duart_.reset();
-    duart_.setInputPort(0u);
+    duart_.setInputPort(cartRom_.empty() ? 0u : 0x04u);
     doc_.reset();
     kpc_.reset();
     if (romLoaded_)
@@ -92,11 +92,13 @@ bool Sq80Board::bootUntilReady(int maxMs) noexcept {
 void Sq80Board::setCartridge(const std::vector<uint8_t>& data) {
     cartRom_ = data;
     cartBank_ = 0;
+    duart_.setInputPort(cartRom_.empty() ? 0u : 0x04u);
 }
 
 void Sq80Board::clearCartridge() noexcept {
     cartRom_.clear();
     cartBank_ = 0;
+    duart_.setInputPort(0u);
 }
 
 void Sq80Board::readEditBuffer(uint8_t out102[102]) const noexcept {

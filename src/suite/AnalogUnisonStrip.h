@@ -43,26 +43,36 @@ inline std::unique_ptr<juce::AudioProcessorParameterGroup> createAnalogUnisonPar
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonDetune, 1}, "Unison Detune",
         juce::NormalisableRange<float>(0.0f, 50.0f, 0.1f), 14.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(v, 1) + " ct"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(v, 1) + " ct"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return s.trim().upToFirstOccurrenceOf("ct", false, true).trim().getFloatValue();
+            })));
+
+    auto parsePct = [](const juce::String &s) {
+        return s.trim().trimCharactersAtEnd("%").trim().getFloatValue();
+    };
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonSpread, 1}, "Unison Spread",
         juce::NormalisableRange<float>(0.0f, 100.0f, 0.5f), 75.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction(parsePct)));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonBody, 1}, "Unison Body Anchor",
         juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction(parsePct)));
 
     grp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{kParamUnisonVintage, 1}, "Unison Vintage Drift",
         juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)) + "%"; })
+            .withValueFromStringFunction(parsePct)));
 
     return grp;
 }
@@ -615,7 +625,10 @@ private:
         buildAnalogModeMenu(menu);
         menuOpen_ = true;
         juce::Component::SafePointer<AnalogUnisonStrip> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+        auto opts = juce::PopupMenu::Options().withTargetComponent(this);
+        if (!analogBtnRect_.isEmpty())
+            opts = opts.withTargetScreenArea(localAreaToGlobal(analogBtnRect_.toNearestInt()));
+        menu.showMenuAsync(opts,
             [safe](int res) {
                 if (safe == nullptr)
                     return;

@@ -121,6 +121,50 @@ public:
     }
 
 private:
+    struct NoMenuBtn final : juce::TextButton
+    {
+        using juce::TextButton::TextButton;
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
+                juce::TextButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::TextButton::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::TextButton::mouseUp(e);
+        }
+        bool menuGesture_ = false;
+    };
+
+    struct NoMenuToggle final : juce::ToggleButton
+    {
+        using juce::ToggleButton::ToggleButton;
+        void mouseDown(const juce::MouseEvent &e) override
+        {
+            menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+            if (!menuGesture_)
+                juce::ToggleButton::mouseDown(e);
+        }
+        void mouseDrag(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::ToggleButton::mouseDrag(e);
+        }
+        void mouseUp(const juce::MouseEvent &e) override
+        {
+            if (!menuGesture_)
+                juce::ToggleButton::mouseUp(e);
+        }
+        bool menuGesture_ = false;
+    };
+
     void emitChange()
     {
         if (cb_.onSettingsChanged)
@@ -133,7 +177,7 @@ private:
         int y = 12;
 
         auto addToggle = [&](const juce::String &label, bool val, std::function<void(bool)> fn) {
-            auto *tb = page->make<juce::ToggleButton>(label);
+            auto *tb = page->make<NoMenuToggle>(label);
             tb->setToggleState(val, juce::dontSendNotification);
             tb->onClick = [tb, cbFn = std::move(fn)]() { cbFn(tb->getToggleState()); };
             tb->setBounds(12, y, 320, 22);
@@ -185,7 +229,7 @@ private:
 
             static constexpr int kBufs[5] = {32, 64, 128, 256, 512};
             for (int i = 0; i < 5; ++i) {
-                auto *b = page->make<juce::TextButton>(juce::String(kBufs[i]));
+                auto *b = page->make<NoMenuBtn>(juce::String(kBufs[i]));
                 b->setBounds(rightX + i * 50, 34, 46, 22);
                 b->onClick = [sz = kBufs[i], hdr]() {
                     const auto err = StandaloneAudioBridge::instance().setBufferSizeSafe(sz);
@@ -197,23 +241,23 @@ private:
                 };
             }
 
-            auto *testBtn = page->make<juce::TextButton>("Test Output");
+            auto *testBtn = page->make<NoMenuBtn>("Test Output");
             testBtn->setBounds(rightX + 256, 34, 96, 22);
             testBtn->onClick = []() { StandaloneAudioBridge::instance().triggerTestOutput(); };
 
-            auto *asioBtn = page->make<juce::TextButton>("Open ASIO Panel");
+            auto *asioBtn = page->make<NoMenuBtn>("Open ASIO Panel");
             asioBtn->setBounds(rightX, 62, 130, 22);
             asioBtn->setEnabled(bridge.hasAsioControlPanel());
             asioBtn->onClick = []() { StandaloneAudioBridge::instance().openAsioControlPanel(); };
 
-            auto *metroBtn = page->make<juce::ToggleButton>("Metronome");
+            auto *metroBtn = page->make<NoMenuToggle>("Metronome");
             metroBtn->setToggleState(bridge.isMetronomeEnabled(), juce::dontSendNotification);
             metroBtn->setBounds(rightX + 138, 62, 95, 22);
             metroBtn->onClick = [metroBtn]() {
                 StandaloneAudioBridge::instance().setMetronomeEnabled(metroBtn->getToggleState());
             };
 
-            auto *recBtn = page->make<juce::TextButton>(bridge.isRecordingWav() ? "Stop WAV Rec" : "Rec WAV");
+            auto *recBtn = page->make<NoMenuBtn>(bridge.isRecordingWav() ? "Stop WAV Rec" : "Rec WAV");
             recBtn->setBounds(rightX + 238, 62, 114, 22);
             recBtn->onClick = [recBtn, pname = pluginName_]() {
                 auto &br = StandaloneAudioBridge::instance();
@@ -251,19 +295,19 @@ private:
         auto *page = new OwningTabPage();
         int y = 12;
 
-        auto *pcIgn = page->make<juce::ToggleButton>("Ignore Incoming MIDI Program Changes");
+        auto *pcIgn = page->make<NoMenuToggle>("Ignore Incoming MIDI Program Changes");
         pcIgn->setToggleState(settings_.rt.ignoreProgramChange, juce::dontSendNotification);
         pcIgn->setBounds(12, y, 310, 22);
         pcIgn->onClick = [this, pcIgn]() { settings_.rt.ignoreProgramChange = pcIgn->getToggleState(); emitChange(); };
         y += 26;
 
-        auto *clkFwd = page->make<juce::ToggleButton>("Forward DAW MIDI Clock (0xF8/FA/FC; default OFF)");
+        auto *clkFwd = page->make<NoMenuToggle>("Forward DAW MIDI Clock (0xF8/FA/FC; default OFF)");
         clkFwd->setToggleState(settings_.rt.midiClockForward, juce::dontSendNotification);
         clkFwd->setBounds(12, y, 330, 22);
         clkFwd->onClick = [this, clkFwd]() { settings_.rt.midiClockForward = clkFwd->getToggleState(); emitChange(); };
         y += 26;
 
-        auto *susInv = page->make<juce::ToggleButton>("Invert Sustain Pedal Polarity (CC 64)");
+        auto *susInv = page->make<NoMenuToggle>("Invert Sustain Pedal Polarity (CC 64)");
         susInv->setToggleState(settings_.rt.sustainInverted, juce::dontSendNotification);
         susInv->setBounds(12, y, 300, 22);
         susInv->onClick = [this, susInv]() { settings_.rt.sustainInverted = susInv->getToggleState(); emitChange(); };
@@ -325,7 +369,7 @@ private:
         auto *ccHdr = page->make<juce::Label>(juce::String(), "MIDI CC Profiles & Active Mappings");
         ccHdr->setBounds(rx, 12, 320, 22);
 
-        auto *saveProf = page->make<juce::TextButton>("Save CC Profile");
+        auto *saveProf = page->make<NoMenuBtn>("Save CC Profile");
         saveProf->setBounds(rx, 42, 130, 24);
         saveProf->onClick = [this]() {
             if (!cb_.onSaveCcProfile)
@@ -342,7 +386,7 @@ private:
                 });
         };
 
-        auto *loadProf = page->make<juce::TextButton>("Load CC Profile");
+        auto *loadProf = page->make<NoMenuBtn>("Load CC Profile");
         loadProf->setBounds(rx + 140, 42, 130, 24);
         loadProf->onClick = [this]() {
             if (!cb_.onLoadCcProfile)
@@ -377,7 +421,7 @@ private:
         int y = 12;
 
         auto addToggle = [&](const juce::String &txt, bool val, std::function<void(bool)> fn) {
-            auto *tb = page->make<juce::ToggleButton>(txt);
+            auto *tb = page->make<NoMenuToggle>(txt);
             tb->setToggleState(val, juce::dontSendNotification);
             tb->setBounds(12, y, 330, 22);
             tb->onClick = [tb, cbFn = std::move(fn)]() { cbFn(tb->getToggleState()); };
@@ -389,7 +433,7 @@ private:
         addToggle("Enable Mouse Scroll-Wheel on Controls", settings_.scrollWheelEnabled,
                   [this](bool v) { settings_.scrollWheelEnabled = v; emitChange(); });
 
-        auto *saveDefBtn = page->make<juce::TextButton>("Save as Default Preferences");
+        auto *saveDefBtn = page->make<NoMenuBtn>("Save as Default Preferences");
         saveDefBtn->setBounds(12, y + 8, 220, 26);
         saveDefBtn->onClick = [this]() { if (cb_.onSaveDefaults) cb_.onSaveDefaults(); };
 
@@ -409,15 +453,15 @@ private:
             romLbl->setBounds(rx, 36, 345, 148);
             romLbl->setJustificationType(juce::Justification::topLeft);
 
-            auto *brBtn = page->make<juce::TextButton>("Load ROM...");
+            auto *brBtn = page->make<NoMenuBtn>("Load ROM...");
             brBtn->setBounds(rx, 192, 105, 24);
             brBtn->onClick = [this]() { if (hwInfo_.onBrowseRom) hwInfo_.onBrowseRom(); };
 
-            auto *bkBtn = page->make<juce::TextButton>("Backup NVRAM");
+            auto *bkBtn = page->make<NoMenuBtn>("Backup NVRAM");
             bkBtn->setBounds(rx + 112, 192, 112, 24);
             bkBtn->onClick = [this]() { if (hwInfo_.onBackupNvram) hwInfo_.onBackupNvram(); };
 
-            auto *rsBtn = page->make<juce::TextButton>("Restore NVRAM");
+            auto *rsBtn = page->make<NoMenuBtn>("Restore NVRAM");
             rsBtn->setBounds(rx + 230, 192, 112, 24);
             rsBtn->onClick = [this]() { if (hwInfo_.onRestoreNvram) hwInfo_.onRestoreNvram(); };
         }
@@ -454,7 +498,7 @@ private:
     juce::String pluginName_;
     ToolbarTheme theme_;
 
-    juce::TextButton closeBtn_;
+    NoMenuBtn closeBtn_;
     juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
