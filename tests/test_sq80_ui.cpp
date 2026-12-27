@@ -431,7 +431,8 @@ int main() {
         // 3. Editor construction, panel geometry self-test, deck overlap check, software caches.
         {
             auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);
-            const int colH = sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH;
+            const int colH = sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH
+                           + sq80_plugin::OpenAMSQ80Editor::kFooterH;
             editor->setSize(1440, colH);
             editor->resized();
             editor->refreshFromProcessorNow();
@@ -443,10 +444,70 @@ int main() {
             check(editor->panel().hasValidSoftwareCache(), "Panel software chassis cache valid");
             check(!editor->deck().hasAnyOverlap(), "Sq80EditorDeck has zero overlapping controls");
 
+            // 3a. Bottom version footer clears the 18x18 resize grip and stays below scaled content in every view.
+            {
+                juce::Image footerImg(juce::Image::ARGB, 1440, colH, true, juce::SoftwareImageType());
+                {
+                    juce::Graphics g(footerImg);
+                    editor->paint(g);
+                }
+                const auto bgPixel = footerImg.getPixelAt(2, colH - 2);
+                const auto textArea = juce::Rectangle<int>(0, colH - sq80_plugin::OpenAMSQ80Editor::kFooterH, 1440,
+                                                           sq80_plugin::OpenAMSQ80Editor::kFooterH)
+                                          .reduced(8, 1)
+                                          .withTrimmedRight(18);
+                bool hasVersionInk = false;
+                int y = textArea.getY();
+                while (y < textArea.getBottom() && !hasVersionInk) {
+                    int x = textArea.getRight() - 80;
+                    while (x < textArea.getRight() && !hasVersionInk) {
+                        hasVersionInk = footerImg.getPixelAt(x, y) != bgPixel;
+                        ++x;
+                    }
+                    ++y;
+                }
+                bool gripClear = true;
+                int gy = colH - 18;
+                while (gy < colH && gripClear) {
+                    int gx = 1440 - 18;
+                    while (gx < 1440 && gripClear) {
+                        gripClear = footerImg.getPixelAt(gx, gy) == bgPixel;
+                        ++gx;
+                    }
+                    ++gy;
+                }
+                check(hasVersionInk, "Bottom version footer draws version text in the right-aligned footer area");
+                check(gripClear, "Bottom version footer keeps the 18x18 resize grip corner free of text");
+
+                const auto* stage = editor->getChildComponent(0);
+                check(stage->getBounds().toFloat().transformedBy(stage->getTransform()).getBottom()
+                          <= static_cast<float>(editor->getHeight() - sq80_plugin::OpenAMSQ80Editor::kFooterH) + 0.5f,
+                      "Collapsed editor keeps stage above the 20 px version footer");
+
+                editor->setKeybedVisible(false);
+                check(stage->getBounds().toFloat().transformedBy(stage->getTransform()).getBottom()
+                          <= static_cast<float>(editor->getHeight() - sq80_plugin::OpenAMSQ80Editor::kFooterH) + 0.5f,
+                      "Keybed-hidden editor keeps stage above the 20 px version footer");
+                editor->setKeybedVisible(true);
+
+                auto* constrainer = editor->getConstrainer();
+                juce::Rectangle<int> cornerBounds(0, 0, 1080, 400);
+                constrainer->checkBounds(cornerBounds, editor->getBounds(), {0, 0, 3840, 2160}, false, false, true, true);
+                const int expected75H = static_cast<int>(std::lround(
+                    static_cast<double>(sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH) * 0.75))
+                    + sq80_plugin::OpenAMSQ80Editor::kFooterH;
+                check(cornerBounds.getHeight() == expected75H,
+                      "Resize constrainer preserves content aspect ratio plus 20 px version footer");
+            }
+
             editor->setDeckExpanded(true);
             editor->setSize(1440, colH + sq80_ui::Sq80EditorDeck::kLogicalH);
             editor->resized();
             editor->refreshFromProcessorNow();
+            const auto* expStage = editor->getChildComponent(0);
+            check(expStage->getBounds().toFloat().transformedBy(expStage->getTransform()).getBottom()
+                      <= static_cast<float>(editor->getHeight() - sq80_plugin::OpenAMSQ80Editor::kFooterH) + 0.5f,
+                  "Expanded editor keeps stage above the 20 px version footer");
             juce::Image deckImg(juce::Image::ARGB, 1440, sq80_ui::Sq80EditorDeck::kLogicalH, true, juce::SoftwareImageType());
             {
                 juce::Graphics g(deckImg);

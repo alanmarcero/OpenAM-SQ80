@@ -19,6 +19,7 @@ class OpenAMSQ80Editor final : public juce::AudioProcessorEditor,
 public:
     static constexpr int kLogicalW = sq80_ui::Sq80Panel::kLogicalW;
     static constexpr int kTopBarH = 34;
+    static constexpr int kFooterH = 20;
 
     static int computeFittedWidth(int logicalW, int logicalH, int availW, int availH) noexcept;
 
@@ -93,12 +94,47 @@ private:
     void browseRestoreNvram();
     void openCartridgeMenu();
 
+    struct FooterConstrainer final : juce::ComponentBoundsConstrainer {
+        double contentAspect = 0.0;
+        void checkBounds(juce::Rectangle<int>& bounds, const juce::Rectangle<int>& prev,
+                         const juce::Rectangle<int>& limits, bool top, bool left,
+                         bool bottom, bool right) override {
+            juce::ComponentBoundsConstrainer::checkBounds(bounds, prev, limits, top, left, bottom, right);
+            if (contentAspect <= 0.0)
+                return;
+            if ((top || bottom) && !(left || right)) {
+                const int contentW = static_cast<int>(std::lround(
+                    static_cast<double>(std::max(1, bounds.getHeight() - kFooterH)) * contentAspect));
+                bounds.setWidth(std::clamp(contentW, getMinimumWidth(), getMaximumWidth()));
+                bounds.setHeight(static_cast<int>(std::lround(
+                    static_cast<double>(bounds.getWidth()) / contentAspect)) + kFooterH);
+                bounds.setX(prev.getX() + (prev.getWidth() - bounds.getWidth()) / 2);
+                if (top)
+                    bounds.setY(prev.getBottom() - bounds.getHeight());
+                return;
+            }
+            const int targetH = static_cast<int>(std::lround(
+                static_cast<double>(bounds.getWidth()) / contentAspect)) + kFooterH;
+            const int clampedH = std::clamp(targetH, getMinimumHeight(), getMaximumHeight());
+            bounds.setHeight(clampedH);
+            if (clampedH != targetH) {
+                const int clampedW = static_cast<int>(std::lround(
+                    static_cast<double>(std::max(1, clampedH - kFooterH)) * contentAspect));
+                bounds.setWidth(std::clamp(clampedW, getMinimumWidth(), getMaximumWidth()));
+                if (left)
+                    bounds.setX(prev.getRight() - bounds.getWidth());
+            }
+            if (top)
+                bounds.setY(prev.getBottom() - bounds.getHeight());
+        }
+    };
+
     OpenAMSQ80Processor& proc_;
     TopBarLaf laf_;
     Stage stage_;
     sq80_ui::Sq80Panel panel_;
     sq80_ui::Sq80EditorDeck deck_;
-    juce::ComponentBoundsConstrainer constrainer_;
+    FooterConstrainer constrainer_;
 
     // Right-click and Alt-click open parameter menus in the suite, so these buttons ignore them.
     struct NoMenuClickButton final : juce::TextButton {

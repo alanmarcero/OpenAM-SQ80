@@ -1,5 +1,8 @@
 # OpenAM-SQ80 changes
 
+## 1.0.7
+- Added a 20 px bottom version footer bar showing the plugin version in the bottom-right corner across collapsed, expanded, and keybed-hidden views without overlapping the status strip, controls, or resize grip.
+
 ## 1.0.6
 - Raised polyphony to 24 voices in both the clean-room standalone engine and hardware ROM mode (3× stacked 8-voice mainboards with on-demand wake for boards 1–2, note-to-board ownership tracking, mono routing to board 0, and unchanged single-voice loudness).
 - Fixed Windows CI validation and release packaging to target the `Release` VST3, CLAP, and Standalone artefacts explicitly and fail on `pluginval` errors or empty VST3 binaries.

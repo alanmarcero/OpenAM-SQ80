@@ -26,6 +26,7 @@ const juce::Colour kBarBg{0xff131517};
 const juce::Colour kBarSurface{0xff1e2124};
 const juce::Colour kBarBorder{0xff353a3f};
 const juce::Colour kBarInk{0xffedf0ec};
+const juce::Colour kBarMuted{0xff9aa1a7};
 const juce::Colour kBarAccent{0xffb02922};
 const juce::Colour kBarCyan{0xff38dcff};
 
@@ -252,17 +253,17 @@ int OpenAMSQ80Editor::currentLogicalH() const noexcept {
 void OpenAMSQ80Editor::updateWindowAspect(float desiredScale) {
     const int lh = currentLogicalH();
     const double aspect = static_cast<double>(kLogicalW) / static_cast<double>(lh);
-    constrainer_.setFixedAspectRatio(aspect);
-    constrainer_.setSizeLimits(640, static_cast<int>(std::round(640.0 / aspect)),
-                               static_cast<int>(kLogicalW * 2), static_cast<int>(lh * 2));
+    constrainer_.contentAspect = aspect;
+    constrainer_.setSizeLimits(640, static_cast<int>(std::round(640.0 / aspect)) + kFooterH,
+                               static_cast<int>(kLogicalW * 2), static_cast<int>(lh * 2) + kFooterH);
 
     int targetW = static_cast<int>(std::round(static_cast<double>(kLogicalW) * static_cast<double>(desiredScale)));
-    int targetH = static_cast<int>(std::round(static_cast<double>(lh) * static_cast<double>(desiredScale)));
+    int targetH = static_cast<int>(std::round(static_cast<double>(lh) * static_cast<double>(desiredScale))) + kFooterH;
     if (const auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {
         const auto area = disp->userArea.reduced(40, 60);
         if (desiredScale <= 1.0f && (targetW > area.getWidth() || targetH > area.getHeight())) {
-            targetW = computeFittedWidth(kLogicalW, lh, area.getWidth(), area.getHeight());
-            targetH = static_cast<int>(std::round(static_cast<double>(targetW) / aspect));
+            targetW = computeFittedWidth(kLogicalW, lh, area.getWidth(), std::max(1, area.getHeight() - kFooterH));
+            targetH = static_cast<int>(std::round(static_cast<double>(targetW) / aspect)) + kFooterH;
         }
     }
     setSize(targetW, targetH);
@@ -270,10 +271,14 @@ void OpenAMSQ80Editor::updateWindowAspect(float desiredScale) {
 }
 
 void OpenAMSQ80Editor::layoutStage() {
+    const auto content = getLocalBounds().withTrimmedBottom(kFooterH);
     const int lh = currentLogicalH();
     stage_.setBounds(0, 0, kLogicalW, lh);
-    const float s = static_cast<float>(getWidth()) / static_cast<float>(kLogicalW);
-    stage_.setTransform(juce::AffineTransform::scale(s));
+    const float sx = static_cast<float>(content.getWidth()) / static_cast<float>(kLogicalW);
+    const float sy = static_cast<float>(std::max(1, content.getHeight())) / static_cast<float>(lh);
+    const float s = std::min(sx, sy);
+    const float ox = (static_cast<float>(content.getWidth()) - static_cast<float>(kLogicalW) * s) * 0.5f;
+    stage_.setTransform(juce::AffineTransform::scale(s).translated(ox, 0.0f));
 
     int x = 148;
     const int y = 6;
@@ -345,6 +350,14 @@ void OpenAMSQ80Editor::paintTopBar(juce::Graphics& g) const {
 
 void OpenAMSQ80Editor::paint(juce::Graphics& g) {
     g.fillAll(kBarBg);
+    const auto footer = getLocalBounds().removeFromBottom(kFooterH);
+    g.setColour(kBarBorder);
+    g.fillRect(footer.getX(), footer.getY(), footer.getWidth(), 1);
+    g.setColour(kBarMuted);
+    g.setFont(sq80_ui::Sq80Fonts::make(sq80_ui::Sq80Fonts::mono(), 10.5f));
+    g.drawText("v" JucePlugin_VersionString,
+               footer.reduced(8, 1).withTrimmedRight(18),
+               juce::Justification::centredRight, false);
 }
 
 void OpenAMSQ80Editor::paintOverChildren(juce::Graphics& g) {

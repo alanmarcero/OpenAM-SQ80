@@ -95,8 +95,10 @@ int main(int argc, char** argv) {
         }
 
         auto editor = std::make_unique<sq80_plugin::OpenAMSQ80Editor>(*proc);
-        const int collapsedH = sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH;
-        const int expandedH = collapsedH + sq80_ui::Sq80EditorDeck::kLogicalH;
+        const int contentCollapsedH = sq80_plugin::OpenAMSQ80Editor::kTopBarH + sq80_ui::Sq80Panel::kPanelWithKeysH;
+        const int collapsedH = contentCollapsedH + sq80_plugin::OpenAMSQ80Editor::kFooterH;
+        const int expandedH = contentCollapsedH + sq80_ui::Sq80EditorDeck::kLogicalH
+                            + sq80_plugin::OpenAMSQ80Editor::kFooterH;
 
         const juce::String geomErr = editor->panel().runGeometrySelfTest();
         if (geomErr.isNotEmpty()) {
@@ -153,7 +155,8 @@ int main(int argc, char** argv) {
                 saveCrop(col2x, outDir.getChildFile("crop_wheels.png"), 8, 356, 178, 194);
 
                 // 0.75x scaled clean preview
-                editor->setSize(1080, static_cast<int>(std::lround(static_cast<float>(collapsedH) * 0.75f)));
+                editor->setSize(1080, static_cast<int>(std::lround(static_cast<float>(contentCollapsedH) * 0.75f))
+                                      + sq80_plugin::OpenAMSQ80Editor::kFooterH);
                 editor->resized();
                 editor->refreshFromProcessorNow();
                 savePng(renderComponent(*editor, 1.0f), outDir.getChildFile("scale_075x.png"));
@@ -167,8 +170,8 @@ int main(int argc, char** argv) {
                 savePng(exp1x, outDir.getChildFile("expanded.png"));
 
                 const auto exp2x = renderComponent(*editor, 2.0f);
-                saveCrop(exp2x, outDir.getChildFile("crop_deck_osc.png"), 8, collapsedH, 740, 270);
-                saveCrop(exp2x, outDir.getChildFile("crop_deck_env.png"), 8, collapsedH + 258, 990, 238);
+                saveCrop(exp2x, outDir.getChildFile("crop_deck_osc.png"), 8, contentCollapsedH, 740, 270);
+                saveCrop(exp2x, outDir.getChildFile("crop_deck_env.png"), 8, contentCollapsedH + 258, 990, 238);
 
                 // Lit showcase state (active Cmaj9 chord, deflected wheels, glowing scope & voice LEDs)
                 auto patch = proc->readUiSnapshot().patch;
