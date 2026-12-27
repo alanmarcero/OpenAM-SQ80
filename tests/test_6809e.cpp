@@ -286,6 +286,52 @@ int main() {
         check(cpu.state().a == 0x70 && !(cpu.state().cc & Cpu::kCcN), "LSRA $E0");
     }
 
+    // 8. Fast-memory direct pointers (OSRAM, banked $7000 ROM, fixed $8000 ROM) with MMIO bus fallback.
+    {
+        std::array<uint8_t, 0x2000> osram{};
+        std::array<uint8_t, 0x2000> midram{};
+        std::array<uint8_t, 0x2000> bankRoms{};
+        std::array<uint8_t, 0x8000> highRom{};
+        bankRoms[0x0010] = 0x33;
+        bankRoms[0x1010] = 0x77;
+        highRom[0x7FFEu] = 0x80;
+        highRom[0x7FFFu] = 0x00;
+        highRom[0x0000] = 0xB6; highRom[0x0001] = 0x70; highRom[0x0002] = 0x10; // LDA $7010
+        highRom[0x0003] = 0xB7; highRom[0x0004] = 0x01; highRom[0x0005] = 0x00; // STA $0100
+        highRom[0x0006] = 0xB7; highRom[0x0007] = 0x64; highRom[0x0008] = 0x02; // STA $6402 (MMIO)
+        highRom[0x0009] = 0xB6; highRom[0x000A] = 0x70; highRom[0x000B] = 0x10; // LDA $7010 (bank 1)
+        highRom[0x000C] = 0xB7; highRom[0x000D] = 0x40; highRom[0x000E] = 0x05; // STA $4005
+
+        struct MmioCtx {
+            Cpu* cpu = nullptr;
+            const uint8_t* bank1 = nullptr;
+            uint8_t* mid = nullptr;
+            int mmioWrites = 0;
+            static uint8_t rd(void*, uint16_t) noexcept { return 0xEEu; }
+            static void wr(void* c, uint16_t a, uint8_t) noexcept {
+                auto* self = static_cast<MmioCtx*>(c);
+                if (a == 0x6402u) {
+                    ++self->mmioWrites;
+                    self->cpu->setFastBanks(self->bank1, self->mid);
+                }
+            }
+        } mctx;
+
+        Cpu fastCpu({&mctx, &MmioCtx::rd, &MmioCtx::wr});
+        mctx.cpu = &fastCpu;
+        mctx.bank1 = bankRoms.data() + 0x1000u;
+        mctx.mid = midram.data();
+        fastCpu.setFastMemory(osram.data(), 0x2000u, highRom.data(), 0x8000u, bankRoms.data(), midram.data());
+        fastCpu.reset();
+        int stepIdx = 0;
+        while (stepIdx < 5) {
+            fastCpu.step();
+            ++stepIdx;
+        }
+        check(osram[0x0100] == 0x33 && mctx.mmioWrites == 1 && midram[0x0005] == 0x77,
+              "setFastMemory + setFastBanks + MMIO fallback");
+    }
+
     std::printf("test_6809e: %d failures\n", gFails);
     return (gFails == 0) ? 0 : 1;
 }

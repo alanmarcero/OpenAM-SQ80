@@ -12,6 +12,9 @@
 #include <cstring>
 #include <optional>
 #include <random>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
+ #include <immintrin.h>
+#endif
 
 namespace sq80_plugin {
 
@@ -1537,8 +1540,22 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         return;
     }
 
-    // On a lock miss, keep the events for the next block so a note-off is never lost.
+    // On a lock miss, spin briefly and defer events if still contended so a note-off is never lost.
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    int retry = 0;
+    while (!lock.owns_lock() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        (void)lock.try_lock();
+        ++retry;
+    }
     if (!lock.owns_lock()) {
         buffer.clear();
         for (const auto metadata : midiMessages)
@@ -2022,12 +2039,18 @@ void OpenAMSQ80Processor::getStateInformation(juce::MemoryBlock& destData) {
         xml->setAttribute("cartBB64", mb.toBase64Encoding());
     }
 
+    std::array<uint8_t, sq80::Sq80Board::kOsRamSize> osSnap{};
+    bool hasOsSnap = false;
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
         if (boards_[0]->romLoaded()) {
-            juce::MemoryBlock osMb(boards_[0]->osRam().data(), boards_[0]->osRam().size());
-            xml->setAttribute("osramB64", osMb.toBase64Encoding());
+            osSnap = boards_[0]->osRam();
+            hasOsSnap = true;
         }
+    }
+    if (hasOsSnap) {
+        juce::MemoryBlock osMb(osSnap.data(), osSnap.size());
+        xml->setAttribute("osramB64", osMb.toBase64Encoding());
     }
     copyXmlToBinary(*xml, destData);
 }

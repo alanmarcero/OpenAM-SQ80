@@ -27,7 +27,9 @@ void Cpu6809e::reset() noexcept {
     st_ = State{};
     st_.cc = static_cast<uint8_t>(kCcI | kCcF);
     st_.dp = 0u;
-    st_.pc = (bus_.read != nullptr) ? rd16(kVecReset) : 0u;
+    st_.pc = 0u;
+    if (bus_.read != nullptr || fastHighRom_ != nullptr)
+        st_.pc = rd16(kVecReset);
     totalCycles_ = 0u;
 }
 
@@ -46,18 +48,6 @@ uint16_t Cpu6809e::rd16(uint16_t addr) const noexcept {
 void Cpu6809e::wr16(uint16_t addr, uint16_t val) const noexcept {
     wr(addr, static_cast<uint8_t>(val >> 8));
     wr(static_cast<uint16_t>(addr + 1u), static_cast<uint8_t>(val & 0xFFu));
-}
-
-uint8_t Cpu6809e::fetch8() noexcept {
-    const uint8_t v = rd(st_.pc);
-    st_.pc = static_cast<uint16_t>(st_.pc + 1u);
-    return v;
-}
-
-uint16_t Cpu6809e::fetch16() noexcept {
-    const uint16_t hi = fetch8();
-    const uint16_t lo = fetch8();
-    return static_cast<uint16_t>((hi << 8) | lo);
 }
 
 uint16_t Cpu6809e::eaDirect() noexcept {
@@ -729,7 +719,7 @@ int Cpu6809e::execControlOp(uint8_t op) noexcept {
 }
 
 int Cpu6809e::step() noexcept {
-    if (bus_.read == nullptr || bus_.write == nullptr)
+    if ((bus_.read == nullptr || bus_.write == nullptr) && fastHighRom_ == nullptr)
         return 1;
 
     const int irqCyc = serviceInterrupts();

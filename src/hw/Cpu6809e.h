@@ -46,6 +46,21 @@ public:
     explicit Cpu6809e(Bus bus) noexcept : bus_(bus) {}
 
     void setBus(Bus bus) noexcept { bus_ = bus; }
+    void setFastMemory(uint8_t* lowRam0000, uint16_t lowRamSize,
+                       const uint8_t* highRom, uint16_t highRomBase,
+                       const uint8_t* bankRom7000 = nullptr,
+                       uint8_t* midRam4000 = nullptr) noexcept {
+        fastLowRam_ = lowRam0000;
+        fastLowRamSize_ = (lowRam0000 != nullptr) ? lowRamSize : 0u;
+        fastHighRom_ = highRom;
+        fastHighRomBase_ = highRomBase;
+        fastBank7000_ = bankRom7000;
+        fastMidRam4000_ = midRam4000;
+    }
+    void setFastBanks(const uint8_t* bankRom7000, uint8_t* midRam4000 = nullptr) noexcept {
+        fastBank7000_ = bankRom7000;
+        fastMidRam4000_ = midRam4000;
+    }
     void reset() noexcept;
 
     void setIrq(bool asserted) noexcept { st_.irqLine = asserted; }
@@ -67,13 +82,51 @@ public:
     uint64_t totalCycles() const noexcept { return totalCycles_; }
 
 private:
-    uint8_t rd(uint16_t addr) const noexcept { return bus_.read(bus_.ctx, addr); }
-    void wr(uint16_t addr, uint8_t val) const noexcept { bus_.write(bus_.ctx, addr, val); }
+    uint8_t rd(uint16_t addr) const noexcept {
+        if (fastHighRom_ != nullptr && addr >= fastHighRomBase_)
+            return fastHighRom_[addr - fastHighRomBase_];
+        if (addr < fastLowRamSize_)
+            return fastLowRam_[addr];
+        if (fastBank7000_ != nullptr && (addr & 0xF000u) == 0x7000u)
+            return fastBank7000_[addr & 0x0FFFu];
+        if (fastMidRam4000_ != nullptr && (addr & 0xE000u) == 0x4000u)
+            return fastMidRam4000_[addr & 0x1FFFu];
+        if (bus_.read != nullptr)
+            return bus_.read(bus_.ctx, addr);
+        return 0xFFu;
+    }
+
+    void wr(uint16_t addr, uint8_t val) const noexcept {
+        if (addr < fastLowRamSize_) {
+            fastLowRam_[addr] = val;
+            return;
+        }
+        if (fastMidRam4000_ != nullptr && (addr & 0xE000u) == 0x4000u) {
+            fastMidRam4000_[addr & 0x1FFFu] = val;
+            return;
+        }
+        if (fastHighRom_ != nullptr && addr >= fastHighRomBase_)
+            return;
+        if (fastBank7000_ != nullptr && (addr & 0xF000u) == 0x7000u)
+            return;
+        if (bus_.write != nullptr)
+            bus_.write(bus_.ctx, addr, val);
+    }
+
     uint16_t rd16(uint16_t addr) const noexcept;
     void wr16(uint16_t addr, uint16_t val) const noexcept;
 
-    uint8_t fetch8() noexcept;
-    uint16_t fetch16() noexcept;
+    uint8_t fetch8() noexcept {
+        const uint8_t v = rd(st_.pc);
+        st_.pc = static_cast<uint16_t>(st_.pc + 1u);
+        return v;
+    }
+
+    uint16_t fetch16() noexcept {
+        const uint16_t hi = fetch8();
+        const uint16_t lo = fetch8();
+        return static_cast<uint16_t>((hi << 8) | lo);
+    }
     uint16_t eaDirect() noexcept;
     uint16_t eaIndexed(int& extraCycles) noexcept;
     uint16_t eaExtended() noexcept { return fetch16(); }
@@ -111,6 +164,12 @@ private:
     int execControlOp(uint8_t op) noexcept;
 
     Bus bus_{};
+    uint8_t* fastLowRam_ = nullptr;
+    uint16_t fastLowRamSize_ = 0u;
+    const uint8_t* fastHighRom_ = nullptr;
+    uint16_t fastHighRomBase_ = 0x8000u;
+    const uint8_t* fastBank7000_ = nullptr;
+    uint8_t* fastMidRam4000_ = nullptr;
     State st_{};
     uint64_t totalCycles_ = 0;
 };

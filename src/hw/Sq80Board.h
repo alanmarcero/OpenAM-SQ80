@@ -182,6 +182,7 @@ private:
     uint8_t sampleAdc() noexcept;
     void pushMidiOut(uint8_t byte) noexcept;
     void updateIrqLines() noexcept;
+    void refreshFastMemory() noexcept;
 
     Sq80RomSet rom_{};
     bool romLoaded_ = false;

@@ -10,6 +10,7 @@ Sq80Board::Sq80Board() noexcept {
     duart_.setCallbacks({this, &Sq80Board::duartTxAThunk, &Sq80Board::duartTxBThunk, &Sq80Board::duartOpChangedThunk});
     doc_.setCallbacks({this, &Sq80Board::docAdcThunk});
     kpc_.setCallbacks({this, &Sq80Board::kpcSendThunk});
+    refreshFastMemory();
 }
 
 void Sq80Board::loadRomSet(const Sq80RomSet& set) {
@@ -47,8 +48,21 @@ void Sq80Board::reset(bool preserveOsRam) noexcept {
     duart_.setInputPort(cartRom_.empty() ? 0u : 0x04u);
     doc_.reset();
     kpc_.reset();
+    refreshFastMemory();
     if (romLoaded_)
         cpu_.reset();
+}
+
+void Sq80Board::refreshFastMemory() noexcept {
+    const size_t bank = static_cast<size_t>(duart_.bankSelect());
+    uint8_t* seqBank = seqram_.data() + bank * kDosRamSize;
+    uint8_t* dosBase = dosram_.data();
+    uint8_t* midRam = mapperSeqRam_ ? seqBank : dosBase;
+    const uint8_t* highBase = rom_.osHigh.data();
+    const uint8_t* lowBank = rom_.osLow.data() + bank * 4096u;
+    const uint8_t* highRom = romLoaded_ ? highBase : nullptr;
+    const uint8_t* bankRom = romLoaded_ ? lowBank : nullptr;
+    cpu_.setFastMemory(osram_.data(), static_cast<uint16_t>(kOsRamSize), highRom, 0x8000u, bankRom, midRam);
 }
 
 int Sq80Board::stepCycles(int cycles, bool turboMidi) noexcept {
@@ -199,6 +213,7 @@ void Sq80Board::writeBus(uint16_t addr, uint8_t val) noexcept {
     if (addr < 0x6E00u) {
         // Verified at $D800..$D840: D0 = 0 selects banked SEQRAM, D0 = 1 restores DOSRAM.
         mapperSeqRam_ = (val & 0x01u) == 0u;
+        refreshFastMemory();
         return;
     }
     if (addr < 0x7000u) {
@@ -293,7 +308,8 @@ void Sq80Board::duartTxBThunk(void* ctx, uint8_t byte) noexcept {
     self->kpc_.onCpuTxByte(byte);
 }
 
-void Sq80Board::duartOpChangedThunk(void*, uint8_t) noexcept {
+void Sq80Board::duartOpChangedThunk(void* ctx, uint8_t) noexcept {
+    static_cast<Sq80Board*>(ctx)->refreshFastMemory();
 }
 
 uint8_t Sq80Board::docAdcThunk(void* ctx) noexcept {

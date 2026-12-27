@@ -1,5 +1,8 @@
 # OpenAM-SQ80 changes
 
+## 1.0.8
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `6809E` direct ROM/RAM and banked-memory fast paths across all 3 stacked mainboards, added bounded audio-thread lock spin-retry, and pre-allocated state serialization buffers outside `boardMutex_`.
+
 ## 1.0.7
 - Added a 20 px bottom version footer bar showing the plugin version in the bottom-right corner across collapsed, expanded, and keybed-hidden views without overlapping the status strip, controls, or resize grip.
 

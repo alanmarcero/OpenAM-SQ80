@@ -36,7 +36,10 @@ set(OPENAM_SQ80_EMBED_ROM_DIR "" CACHE PATH "Optional private directory containi
 
 function(openam_sq80_apply_flags TARGET_NAME)
     if(MSVC)
-        target_compile_options(${TARGET_NAME} PRIVATE /fp:precise /W3 /wd4244 /wd4267)
+        target_compile_options(${TARGET_NAME} PRIVATE $<$<NOT:$<CONFIG:Debug>>:/O2> /fp:precise /W3 /wd4244 /wd4267)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${TARGET_NAME} PRIVATE $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+        endif()
     else()
         # Use -iquote so root VERSION never shadows libc++ <version> on case-insensitive APFS.
         target_compile_options(${TARGET_NAME} PRIVATE
