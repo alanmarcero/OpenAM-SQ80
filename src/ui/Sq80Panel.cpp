@@ -1302,7 +1302,7 @@ void Sq80Panel::paintStatusStrip(juce::Graphics& g, juce::Graphics* emissive) co
     // Engine spec readout
     g.setColour(juce::Colour(0xff9aa1a7));
     g.setFont(Sq80Fonts::make(Sq80Fonts::mono(), 9.8f));
-    g.drawText("8-VOICE  6809E / ES5503 / 8x CEM3379", 614, static_cast<int>(sy + 6.0f),
+    g.drawText("24-VOICE  6809E / ES5503 / 24x CEM3379", 614, static_cast<int>(sy + 6.0f),
                284, 16, juce::Justification::centredLeft);
 
     // Cart A / B badges

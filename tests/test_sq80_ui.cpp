@@ -360,6 +360,46 @@ int main() {
                 const std::string backInt = press(sq80::Sq80Button::SoftTop1);
                 check(f->currentBankId() == "sq80_alan_m" && f->currentPatchIndex() == 0 && backInt == "BMANUS",
                       "Faceplate Internal + SoftTop1 returns to sq80_alan_m slot 0 with intact BMANUS OSRAM");
+
+                // Hardware ROM 24-voice polyphony: 24 simultaneous notes play across all 3 stacked boards,
+                // the first 8 notes keep sounding without stealing after releasing notes 9..24, and all release cleanly.
+                f->selectBankPatch("sq80_factory", 3); // SQ-BRS
+                pump(40);
+                midi.clear();
+                for (int n = 0; n < 24; ++n)
+                    midi.addEvent(juce::MidiMessage::noteOn(1, 48 + n, static_cast<juce::uint8>(96)), 0);
+                bool rom24Finite = true;
+                float rom24Peak = 0.0f;
+                for (int b = 0; b < 35; ++b) {
+                    f->processBlock(buf, midi);
+                    midi.clear();
+                    for (int ch = 0; ch < 2; ++ch) {
+                        const float* ptr = buf.getReadPointer(ch);
+                        for (int i = 0; i < buf.getNumSamples(); ++i) {
+                            if (!std::isfinite(ptr[i]))
+                                rom24Finite = false;
+                            rom24Peak = std::max(rom24Peak, std::abs(ptr[i]));
+                        }
+                    }
+                }
+                const float rom24AllHeld = buf.getMagnitude(0, 480);
+                for (int n = 8; n < 24; ++n)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, 48 + n), 0);
+                f->processBlock(buf, midi);
+                midi.clear();
+                pump(250);
+                const float rom24First8Held = buf.getMagnitude(0, 480);
+                for (int n = 0; n < 8; ++n)
+                    midi.addEvent(juce::MidiMessage::noteOff(1, 48 + n), 0);
+                f->processBlock(buf, midi);
+                midi.clear();
+                pump(800);
+                const float rom24Tail = buf.getMagnitude(0, 480);
+                std::cout << "  ROM 24-voice: peak=" << rom24Peak << " allHeld=" << rom24AllHeld
+                          << " first8Held=" << rom24First8Held << " tail=" << rom24Tail
+                          << " finite=" << rom24Finite << "\n";
+                check(rom24Finite && rom24Peak > 0.05f && rom24First8Held > 0.05f && rom24Tail < 1e-4f,
+                      "Hardware ROM mode plays 24 simultaneous voices across 3 stacked boards and releases cleanly");
             } else {
                 std::cout << "  SKIP the ROM CC 123 and CC 120 check (no dump dir found)\n";
             }

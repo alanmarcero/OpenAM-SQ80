@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -91,18 +92,18 @@ int main() {
     // 0. KYBD is positive from MIDI key 0; KYBD2 goes negative below E above middle C (manual pp.42-43).
     {
         auto lowKeyRms = [](uint8_t src) {
-            sq80::Sq80StandaloneEngine st;
-            st.prepare(48000.0);
+            auto st = std::make_unique<sq80::Sq80StandaloneEngine>();
+            st->prepare(48000.0);
             auto p = sq80::makeInitPatch();
             p.osc[0].wave = 2; // SINE
             p.osc[0].dcaLevel = 0;
             p.osc[0].dcaMod1Src = src;
             p.osc[0].dcaMod1Amt = 63;
             p.vcfFreq = 120;
-            st.setPatch(p);
-            st.noteOn(36, 110);
+            st->setPatch(p);
+            st->noteOn(36, 110);
             std::vector<float> l(4800), r(4800);
-            st.renderBlock(l.data(), r.data(), 4800);
+            st->renderBlock(l.data(), r.data(), 4800);
             double sum = 0.0;
             for (float x : l) sum += double(x) * double(x);
             return std::sqrt(sum / 4800.0);
@@ -114,7 +115,8 @@ int main() {
 
     // 1. Standalone zero-ROM engine produces tuned non-silent audio (~440 Hz on A4).
     {
-        sq80::Sq80StandaloneEngine st;
+        auto stPtr = std::make_unique<sq80::Sq80StandaloneEngine>();
+        auto& st = *stPtr;
         st.prepare(48000.0);
         auto p = sq80::makeInitPatch();
         p.osc[0].wave = 2; // SINE
@@ -165,6 +167,52 @@ int main() {
                     stFirst, stLast, stMaxDrop, stQuietWins);
         check(stFirst > 0.04 && !stCliff && stMaxDrop < 12.0 && stQuietWins >= 2 && stLast < 1.0e-6,
               "Standalone release fades smoothly through <-66 dB tail to silence");
+
+        // 1b. 24 simultaneous polyphonic notes render finite non-silent audio with zero stealing.
+        static_assert(sq80::Sq80StandaloneEngine::kNumVoices == 24);
+        st.reset();
+        p.mono = false;
+        p.env[3] = {63, 63, 63, 0, 0, 0, 12, false, 0, 0, 0};
+        st.setPatch(p);
+        int noteIdx = 0;
+        while (noteIdx < sq80::Sq80StandaloneEngine::kNumVoices) {
+            st.noteOn(48 + noteIdx, 100);
+            ++noteIdx;
+        }
+        st.renderBlock(l.data(), r.data(), 4800);
+        int activeVoices = 0;
+        for (float lvl : st.voiceLevels()) {
+            if (lvl > 0.01f)
+                ++activeVoices;
+        }
+        bool polyFinite = true;
+        double polySum = 0.0;
+        for (size_t i = 0u; i < 4800u; ++i) {
+            if (!std::isfinite(l[i]) || !std::isfinite(r[i]))
+                polyFinite = false;
+            polySum += 0.5 * (double(l[i]) * l[i] + double(r[i]) * r[i]);
+        }
+        const double polyRms = std::sqrt(polySum / 4800.0);
+        std::printf("Standalone 24-voice poly: active=%d rms=%.4f finite=%d\n",
+                    activeVoices, polyRms, polyFinite ? 1 : 0);
+        check(activeVoices == sq80::Sq80StandaloneEngine::kNumVoices && polyFinite && polyRms > 0.05,
+              "Standalone engine plays 24 simultaneous voices without stealing and stays finite");
+
+        // 1c. Mono mode stays on voice 0 even when multiple notes are triggered.
+        st.reset();
+        p.mono = true;
+        st.setPatch(p);
+        st.noteOn(60, 100);
+        st.noteOn(64, 100);
+        st.noteOn(67, 100);
+        st.renderBlock(l.data(), r.data(), 4800);
+        int monoExtraActive = 0;
+        for (size_t v = 1u; v < st.voiceLevels().size(); ++v) {
+            if (st.voiceLevels()[v] > 0.0f)
+                ++monoExtraActive;
+        }
+        check(st.voiceLevels()[0] > 0.01f && monoExtraActive == 0,
+              "Standalone mono mode uses only voice 0");
     }
 
     const std::string dumpDir = sq80_test::findDumpDir();
@@ -177,7 +225,8 @@ int main() {
     sq80::Sq80RomSet rom;
     check(sq80::ingestRomPath(rom, zip180) && rom.isComplete(), "Load v1.80 ROM set");
 
-    sq80::Sq80Board board;
+    auto boardPtr = std::make_unique<sq80::Sq80Board>();
+    auto& board = *boardPtr;
     board.loadRomSet(rom);
     const bool ready = board.bootUntilReady(5000);
     std::printf("VFD L0: [%s]\n", board.kpc().lineString(0).c_str());
@@ -360,7 +409,8 @@ int main() {
     // 8. The host block size does not move firmware timing: one note rendered in 7- and 512-sample blocks matches.
     {
         auto renderNote = [&rom](int block) {
-            sq80::Sq80Board b;
+            auto bPtr = std::make_unique<sq80::Sq80Board>();
+            auto& b = *bPtr;
             b.loadRomSet(rom);
             b.bootUntilReady(5000);
             sq80::Sq80Engine e;

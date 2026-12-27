@@ -30,6 +30,8 @@ public:
     void setMasterGain(float linearGain) noexcept { masterGain_ = linearGain; }
 
     void renderBlock(Sq80Board& board, float* outL, float* outR, int numSamples) noexcept;
+    bool isSilent() const noexcept;
+    void decayMeters() noexcept;
 
     const std::array<float, kNumVoices>& voiceLevels() const noexcept { return voiceLevels_; }
     float peakL() const noexcept { return peakL_; }

@@ -241,4 +241,23 @@ void Sq80Engine::copyScope(float dst[kScopeSize]) const noexcept {
         dst[i] = scopeRing_[static_cast<size_t>((scopePos_ + i) & (kScopeSize - 1))];
 }
 
+bool Sq80Engine::isSilent() const noexcept {
+    if (std::abs(dcY1L_) > 1e-6f || std::abs(dcY1R_) > 1e-6f)
+        return false;
+    for (const Cem3379Voice& vc : cem3379_) {
+        if (vc.currentVca() > 1e-6f)
+            return false;
+    }
+    return true;
+}
+
+void Sq80Engine::decayMeters() noexcept {
+    masterGainCur_ = masterGainTarget_ = masterGain_;
+    masterGainLeft_ = 0;
+    peakL_ = (peakL_ * 0.88f < 1e-6f) ? 0.0f : (peakL_ * 0.88f);
+    peakR_ = (peakR_ * 0.88f < 1e-6f) ? 0.0f : (peakR_ * 0.88f);
+    for (float& lvl : voiceLevels_)
+        lvl = (lvl * 0.86f < 1e-6f) ? 0.0f : (lvl * 0.86f);
+}
+
 } // namespace sq80

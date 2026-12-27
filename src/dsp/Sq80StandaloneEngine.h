@@ -9,11 +9,11 @@
 
 namespace sq80 {
 
-// Clean-room zero-ROM 8-voice fallback engine with 75 mathematically synthesized
+// Clean-room zero-ROM 24-voice fallback engine with 75 mathematically synthesized
 // additive/FM/noise waveforms (zero proprietary ROM samples) sharing Cem3379Voice.
 class Sq80StandaloneEngine {
 public:
-    static constexpr int kNumVoices = 8;
+    static constexpr int kNumVoices = 24;
     static constexpr int kTableSize = 256;
     static constexpr int kScopeSize = 256;
 

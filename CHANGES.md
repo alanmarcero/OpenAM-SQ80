@@ -1,5 +1,9 @@
 # OpenAM-SQ80 changes
 
+## 1.0.6
+- Raised polyphony to 24 voices in both the clean-room standalone engine and hardware ROM mode (3× stacked 8-voice mainboards with on-demand wake for boards 1–2, note-to-board ownership tracking, mono routing to board 0, and unchanged single-voice loudness).
+- Fixed Windows CI validation and release packaging to target the `Release` VST3, CLAP, and Standalone artefacts explicitly and fail on `pluginval` errors or empty VST3 binaries.
+
 ## 1.0.5
 - Wired the DUART `IP2` cartridge-present line and 8 KB EEPROM cartridge image builder so faceplate `Cart A` and `Cart B` program selections update the edit buffer and toolbar immediately.
 - Improved `75%` zoom status-strip legibility, widened the `A>B` toolbar button, and released mouse notes and pitch bend when hiding the keybed.

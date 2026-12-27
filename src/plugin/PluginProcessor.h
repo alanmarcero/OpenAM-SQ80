@@ -76,6 +76,7 @@ struct UiSnapshot {
 class OpenAMSQ80Processor final : public juce::AudioProcessor,
                                   private juce::AudioProcessorValueTreeState::Listener {
 public:
+    static constexpr size_t kNumHwBoards = 3u;
     static ProcessorOptions& globalDefaultOptions() noexcept;
 
     OpenAMSQ80Processor();
@@ -203,6 +204,16 @@ private:
         std::vector<juce::File> patchFiles;
     };
 
+    struct HwNoteOwner {
+        bool active = false;
+        bool sustained = false;
+        bool fromUi = false;
+        uint8_t ch = 0u;
+        uint8_t note = 0u;
+        uint8_t board = 0u;
+        uint32_t age = 0u;
+    };
+
     void initAfterConstruction();
     juce::File userBanksRoot() const;
     void loadFactoryBank();
@@ -217,6 +228,13 @@ private:
     void processIncomingMidiRt(juce::MidiBufferIterator first, juce::MidiBufferIterator last, bool romReady) noexcept;
     void handleNrpnRt(int cc, int val, bool romReady) noexcept;
     void updateHeldMask(int note, bool down) noexcept;
+    void resetHwRoutingStateRt() noexcept;
+    bool boardNeedsStepRt(size_t boardIdx) const noexcept;
+    void syncEditBufferToBoardsRt(const sq80::RawPatch& raw, bool writeInternalSlot, size_t firstBoard = 0u) noexcept;
+    void dispatchHwNoteOnRt(bool fromUi, uint8_t ch, uint8_t note, uint8_t vel) noexcept;
+    void dispatchHwNoteOffRt(bool fromUi, uint8_t ch, uint8_t note, uint8_t vel) noexcept;
+    void dispatchHwPolyAtRt(bool fromUi, uint8_t ch, uint8_t note, uint8_t pressure) noexcept;
+    void setHwSustainRt(bool down, const std::array<bool, kNumHwBoards>& activeBefore) noexcept;
     void releaseHeldKeysRt(int ch) noexcept;
     void publishSnapshot(bool romReady) noexcept;
     void fillWavePreviews(UiSnapshot& snap, const sq80::Sq80Patch& p, bool romReady) const noexcept;
@@ -243,8 +261,8 @@ private:
     std::unique_ptr<suite::LastSessionState> lastSession_;
 
     std::mutex boardMutex_;
-    std::unique_ptr<sq80::Sq80Board> board_;
-    sq80::Sq80Engine hwEngine_;
+    std::array<std::unique_ptr<sq80::Sq80Board>, kNumHwBoards> boards_;
+    std::array<sq80::Sq80Engine, kNumHwBoards> hwEngines_;
     sq80::Sq80StandaloneEngine standalone_;
     suite::AnalogUnisonEnsemble analogUnison_;
     suite::AnalogUnisonParamRefs unisonRefs_;
@@ -293,10 +311,29 @@ private:
     int rtFactoryPatchCount_ = 0;
     sq80::RawPatch rtLastEditBuf_{};
     sq80::RawPatch rtBoardPatchCopy_{};
-    sq80::RawPatch rtPrePcEditBuf_{};
     sq80::RawPatch rtPendingPcRaw_{};
-    bool rtPendingPc_ = false;
+    uint8_t rtPendingPcMask_ = 0u;
     int rtPendingPcCountdown_ = 0;
+    std::array<HwNoteOwner, 64> rtHwNotes_{};
+    uint32_t rtHwNoteAge_ = 0u;
+    std::array<int, kNumHwBoards> rtBoardHeldCount_{};
+    std::array<int, kNumHwBoards> rtBoardSustainedCount_{};
+    std::array<int, kNumHwBoards> rtBoardWakeSamples_{};
+    size_t rtHwStealRr_ = 0u;
+    bool rtSustainDown_ = false;
+    int rtChannelAt7_ = 0;
+    int rtMidiVol7_ = 127;
+    uint8_t rtLastPitchBendCh_ = 0u;
+    uint8_t rtLastModCh_ = 0u;
+    uint8_t rtLastChanAtCh_ = 0u;
+    uint8_t rtLastMidiVolCh_ = 0u;
+    std::array<int, kNumHwBoards> rtBoardLastPitchBend_{8192, 8192, 8192};
+    std::array<int, kNumHwBoards> rtBoardLastModWheel_{0, 0, 0};
+    std::array<int, kNumHwBoards> rtBoardLastChanAt_{0, 0, 0};
+    std::array<int, kNumHwBoards> rtBoardLastMidiVol_{127, 127, 127};
+    std::array<bool, kNumHwBoards> rtBoardLastSustain_{false, false, false};
+    std::array<float, sq80::Sq80Engine::kScopeSize> rtHwScopeRing_{};
+    int rtHwScopePos_ = 0;
     std::atomic<bool> rtBoardPatchSeq_{false};
     uint64_t rtHeldLo_ = 0u;
     uint64_t rtHeldHi_ = 0u;
