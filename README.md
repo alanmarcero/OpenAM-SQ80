@@ -12,7 +12,7 @@ Hardware-level, clean-room cross-platform emulator of the **1987 SQ-80** 8-track
 
 ![OpenAM-SQ80 front panel](docs/screenshots/preview.png)
 
-[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ![OpenAM-SQ80 with expanded voice programmer deck](docs/screenshots/expanded.png)
 
