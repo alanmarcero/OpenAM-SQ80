@@ -78,9 +78,8 @@ Optional CMake flags:
 - `-DOPENAM_SQ80_EMBED_ROM_DIR=/path/to/roms` - local-only ROM embedding (never publish or commit).
 - `OPENAM_SQ80_DUMP_DIR=/path/to/dumps` - point hardware tests at your local SQ-80 dump archive.
 
-## Licensing
+## License
 
-- New source code: **MPL-2.0** (see [LICENSE](LICENSE)).
-- `src/dsp/Cem3379Voice.h`: **MIT** (header included in-file).
-- Bundled static fonts (`fonts/`): **SIL OFL 1.1** (`Archivo`, `JetBrains Mono`, `Jost`).
-- Bundled factory patch SysEx (`presets/sq80_factory_v180.syx`): excluded from MPL-2.0; see [presets/README.md](presets/README.md).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). Bundled UI fonts under `fonts/` are licensed under the SIL Open Font License 1.1 (`fonts/OFL-*.txt`).
+
+- Historical/community third-party `.syx` banks under `presets/` are excluded from the AGPL-3.0 source grant; see [`presets/README.md`](presets/README.md).
