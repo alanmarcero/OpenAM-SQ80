@@ -1422,7 +1422,8 @@ void OpenAMSQ80Processor::processIncomingMidiRt(juce::MidiBufferIterator first, 
                 for (size_t b = 1u; b < kNumHwBoards; ++b)
                     activeBefore[b] = boardNeedsStepRt(b);
             }
-            if (midiCc_.applyCc(cc, val))
+            const bool ccConsumed = (cc < 120) && midiCc_.applyCc(cc, val);
+            if (ccConsumed)
                 apvtsDirty_.store(true, std::memory_order_release);
             if (cc == 1) {
                 rtModWheel7_ = val;
@@ -1445,7 +1446,7 @@ void OpenAMSQ80Processor::processIncomingMidiRt(juce::MidiBufferIterator first, 
                 rtMidiVol7_ = val;
                 rtLastMidiVolCh_ = midiCh;
             }
-            if (cc == 64) {
+            if (cc == 64 && !ccConsumed) {
                 const bool down = rt.sustainInverted ? (val < 64) : (val >= 64);
                 standalone_.setSustain(down);
                 if (romReady)
@@ -1606,7 +1607,11 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     std::array<bool, kNumHwBoards> boardStepped{true, false, false};
     // Render up to each event, so MIDI timing does not change with the host block size.
     auto renderUpTo = [&](int end) {
-        if (apvtsDirty_.exchange(false, std::memory_order_acq_rel)) {
+        const auto curCcRev = midiCc_.revision();
+        const bool ccChanged = (curCcRev != rtLastCcRev_);
+        if (ccChanged)
+            rtLastCcRev_ = curCcRev;
+        if (apvtsDirty_.exchange(false, std::memory_order_acq_rel) || ccChanged) {
             auto p = sq80::unpackPatch(rtLastEditBuf_.data());
             for (size_t i = 0u; i < specs_.size(); ++i)
                 specs_[i].set(p, static_cast<int>(std::lround(midiCc_.valueFor(rawParams_[i]))));
@@ -1614,6 +1619,22 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
             standalone_.setPatch(p);
             if (romReady)
                 syncEditBufferToBoardsRt(rtLastEditBuf_, rtCurrentProgram_ < 40);
+            if (masterVolRaw_ != nullptr) {
+                const float effVol = std::clamp(midiCc_.valueFor(masterVolRaw_), 0.0f, 1.0f);
+                const float effGain = effVol * effVol * 1.45f;
+                for (auto& eng : hwEngines_)
+                    eng.setMasterGain(effGain);
+                standalone_.setMasterGain(effGain);
+            }
+            if (dataSliderRaw_ != nullptr) {
+                const int dsEff = std::clamp(static_cast<int>(std::lround(midiCc_.valueFor(dataSliderRaw_))), 0, 127);
+                if (dsEff != rtLastDataSliderCc7_) {
+                    rtDataSlider7_ = dsEff;
+                    rtLastDataSliderCc7_ = dsEff;
+                    if (romReady)
+                        boards_[0]->setDataSlider(static_cast<uint8_t>(rtDataSlider7_ << 1));
+                }
+            }
         }
         if (end <= rendered)
             return;
@@ -1665,7 +1686,7 @@ void OpenAMSQ80Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     }
     midiMessages.clear();
 
-    analogUnison_.process(outL, outR, numSamples, unisonRefs_.read());
+    analogUnison_.process(outL, outR, numSamples, unisonRefs_.readWithCc(midiCc_));
 
     if (rt.postFx.enabled) {
         double bpm = 120.0;

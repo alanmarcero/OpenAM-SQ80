@@ -155,7 +155,7 @@ Sq80Panel::Sq80Panel(sq80_plugin::OpenAMSQ80Processor& proc, Callbacks cb)
     };
     unisonStrip_.onUndoCheckpoint = [this](const char* lbl) { proc_.pushUndoSnapshot(lbl); };
     addAndMakeVisible(unisonStrip_);
-    unisonStrip_.syncFromProcessor();
+    unisonStrip_.syncFromProcessor(proc_.midiCc());
     buildGeometry();
 }
 
@@ -297,7 +297,7 @@ void Sq80Panel::setKeybedVisible(bool visible) {
 
 void Sq80Panel::setSnapshot(const sq80_plugin::UiSnapshot& snap) {
     unisonStrip_.setScrollWheelEnabled(proc_.extendedSettings().scrollWheelEnabled);
-    unisonStrip_.syncFromProcessor();
+    unisonStrip_.syncFromProcessor(proc_.midiCc());
     const int nextPitch = (dragTarget_ != DragTarget::PitchWheel) ? snap.pitchBend14 : pitchBend14_;
     const int nextMod = (dragTarget_ != DragTarget::ModWheel) ? snap.modWheel7 : modWheel7_;
 

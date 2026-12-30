@@ -657,6 +657,7 @@ void OpenAMSQ80Editor::focusLost(FocusChangeType) {
 
 bool OpenAMSQ80Editor::keyPressed(const juce::KeyPress& key) {
     if (key == juce::KeyPress::escapeKey) {
+        if (proc_.midiCc().isLearning()) { proc_.midiCc().cancelLearn(); return true; }
         if (isSettingsOpen()) { closeSettingsDialog(); return true; }
         if (patchBrowser_ != nullptr && patchBrowser_->isVisible()) { closePatchBrowser(); return true; }
         stopBrowserAudition();

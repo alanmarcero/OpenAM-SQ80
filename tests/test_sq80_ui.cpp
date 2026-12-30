@@ -908,6 +908,101 @@ int main() {
             scanRomLbl(*sqEd);
             sqEd->closeSettingsDialog();
             check(maxRomLblH >= 180, "Wave 2D: ExtendedSettingsDialog Interface & HW ROM label height >= 180 px");
+
+            // 17. Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 64 and normal CC
+            // through processBlock with immediate DSP apply, Unison CC live sync, flushHostNotification, unlearn, and Esc banner cancel.
+            {
+                auto* vcfP = proc->apvts().getParameter("vcf_freq");
+                check(vcfP != nullptr, "MIDI Learn test requires vcf_freq parameter");
+                if (vcfP != nullptr) {
+                    proc->midiCc().assignCc("vcf_freq", -1);
+                    vcfP->setValueNotifyingHost(vcfP->convertTo0to1(40.0f));
+                    juce::AudioBuffer<float> mlBuf(2, 128);
+                    juce::MidiBuffer mlMidi;
+                    proc->processBlock(mlBuf, mlMidi);
+                    const int hostCutoff = static_cast<int>(proc->readUiSnapshot().patch.vcfFreq);
+
+                    const int baseChildren = sqEd->getNumChildComponents();
+                    proc->midiCc().startLearn("vcf_freq", sqEd);
+                    check(proc->midiCc().isLearning("vcf_freq")
+                              && proc->midiCc().learningDisplayName() == vcfP->getName(64)
+                              && sqEd->getNumChildComponents() == baseChildren + 1,
+                          "MIDI Learn arms parameter and attaches LearnBanner to editor");
+
+                    mlMidi.clear();
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+                    proc->processBlock(mlBuf, mlMidi);
+                    check(proc->midiCc().isLearning("vcf_freq")
+                              && proc->midiCc().assignment("vcf_freq") == -1,
+                          "MIDI Learn ignores Channel Mode Messages CC 120/121/123");
+
+                    mlMidi.clear();
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+                    proc->processBlock(mlBuf, mlMidi);
+                    check(!proc->midiCc().isLearning()
+                              && proc->midiCc().assignment("vcf_freq") == 64
+                              && proc->midiCc().hasMapping(64)
+                              && proc->readUiSnapshot().patch.vcfFreq == 127
+                              && proc->midiCc().flushHostNotification()
+                              && !proc->midiCc().flushHostNotification(),
+                          "MIDI Learn captures CC 64 with immediate DSP apply and host notification");
+
+                    proc->midiCc().startLearn("vcf_freq", sqEd);
+                    mlMidi.clear();
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+                    proc->processBlock(mlBuf, mlMidi);
+                    check(!proc->midiCc().isLearning()
+                              && proc->midiCc().assignment("vcf_freq") == 74
+                              && proc->midiCc().hasMapping(74)
+                              && !proc->midiCc().hasMapping(64)
+                              && proc->readUiSnapshot().patch.vcfFreq == 0
+                              && proc->midiCc().flushHostNotification(),
+                          "MIDI Learn re-learns to CC 74, clears old CC 64 mask bit, and applies value");
+
+                    proc->midiCc().assignCc("vcf_freq", -1);
+                    mlMidi.clear();
+                    proc->processBlock(mlBuf, mlMidi);
+                    check(proc->midiCc().assignment("vcf_freq") == -1
+                              && !proc->midiCc().hasMapping(74)
+                              && static_cast<int>(proc->readUiSnapshot().patch.vcfFreq) == hostCutoff,
+                          "MIDI Unlearn clears assignment and reverts DSP to host parameter value");
+
+                    if (auto* uniOnP = proc->apvts().getParameter(suite::kParamUnisonOn))
+                        uniOnP->setValueNotifyingHost(0.0f);
+                    mlMidi.clear();
+                    proc->processBlock(mlBuf, mlMidi);
+                    sqEd->refreshFromProcessorNow();
+
+                    suite::AnalogUnisonStrip* unisonStrip = nullptr;
+                    for (auto* child : sqEd->panel().getChildren()) {
+                        if (auto* s = dynamic_cast<suite::AnalogUnisonStrip*>(child))
+                            unisonStrip = s;
+                    }
+                    check(unisonStrip != nullptr && !unisonStrip->isUnisonEnabled(),
+                          "AnalogUnisonStrip starts disabled before Unison MIDI Learn");
+                    proc->midiCc().startLearn(suite::kParamUnisonOn, unisonStrip);
+                    mlMidi.clear();
+                    mlMidi.addEvent(juce::MidiMessage::controllerEvent(1, 75, 127), 0);
+                    proc->processBlock(mlBuf, mlMidi);
+                    sqEd->refreshFromProcessorNow();
+                    check(proc->midiCc().assignment(suite::kParamUnisonOn) == 75
+                              && proc->midiCc().valueFor(suite::kParamUnisonOn) >= 0.5f
+                              && unisonStrip != nullptr && unisonStrip->isUnisonEnabled()
+                              && proc->midiCc().flushHostNotification(),
+                          "Analog Unison MIDI Learn updates DSP and AnalogUnisonStrip UI");
+                    proc->midiCc().assignCc(suite::kParamUnisonOn, -1);
+                    sqEd->refreshFromProcessorNow();
+
+                    proc->midiCc().startLearn("vcf_freq", sqEd);
+                    const bool escHandled = sqEd->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+                    check(escHandled
+                              && !proc->midiCc().isLearning()
+                              && sqEd->getNumChildComponents() == baseChildren,
+                          "Escape cancels active MIDI Learn and detaches LearnBanner");
+                }
+            }
         }
     }
 

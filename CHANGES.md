@@ -1,5 +1,9 @@
 # OpenAM-SQ80 changes
 
+## 1.0.9
+- Added top-level MIDI Learn and MIDI Unlearn items to every parameter right-click menu (including Analog Unison and envelope node group menus) with an in-editor MIDI Learn banner and Esc or click-to-cancel.
+- Ignored MIDI Channel Mode Messages (CC 120-127) during MIDI Learn, routed learned Analog Unison CCs live into DSP and UI, and synced unlearn and override clears immediately to audio.
+
 ## 1.0.8
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `6809E` direct ROM/RAM and banked-memory fast paths across all 3 stacked mainboards, added bounded audio-thread lock spin-retry, and pre-allocated state serialization buffers outside `boardMutex_`.
 

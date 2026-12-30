@@ -141,6 +141,32 @@ struct AnalogUnisonParamRefs
         p.vintage = (vintage != nullptr) ? std::clamp(vintage->load(std::memory_order_relaxed) * 0.01f, 0.0f, 1.0f) : 1.0f;
         return p;
     }
+
+    template <typename CcMap>
+    AnalogUnisonEnsemble::Params readWithCc(const CcMap &cc) const noexcept
+    {
+        AnalogUnisonEnsemble::Params p;
+        p.enabled = (on != nullptr) && (cc.valueFor(on) >= 0.5f);
+        p.model = 1;
+        if (model != nullptr)
+            p.model = std::clamp(static_cast<int>(std::lround(cc.valueFor(model))), 0, 2);
+        p.voices = 4;
+        if (voices != nullptr)
+            p.voices = std::clamp(static_cast<int>(std::lround(cc.valueFor(voices))), 2, 12);
+        p.detuneCents = 14.0f;
+        if (detune != nullptr)
+            p.detuneCents = std::clamp(cc.valueFor(detune), 0.0f, 50.0f);
+        p.spread = 0.75f;
+        if (spread != nullptr)
+            p.spread = std::clamp(cc.valueFor(spread) * 0.01f, 0.0f, 1.0f);
+        p.body = 1.0f;
+        if (body != nullptr)
+            p.body = std::clamp(cc.valueFor(body) * 0.01f, 0.0f, 1.0f);
+        p.vintage = 1.0f;
+        if (vintage != nullptr)
+            p.vintage = std::clamp(cc.valueFor(vintage) * 0.01f, 0.0f, 1.0f);
+        return p;
+    }
 };
 
 // Period-authentic hardware UNISON control strip / module shared across subtractive instruments.
@@ -228,7 +254,17 @@ public:
 
     void syncFromProcessor()
     {
-        const auto next = refs_.read();
+        syncFromProcessor(refs_.read());
+    }
+
+    template <typename CcMap>
+    void syncFromProcessor(const CcMap &cc)
+    {
+        syncFromProcessor(refs_.readWithCc(cc));
+    }
+
+    void syncFromProcessor(const AnalogUnisonEnsemble::Params &next)
+    {
         const bool changed = (next.enabled != cached_.enabled)
                           || (next.model != cached_.model)
                           || (next.voices != cached_.voices)

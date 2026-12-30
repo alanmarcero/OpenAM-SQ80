@@ -348,6 +348,7 @@ private:
     int rtNrpnLsb_ = 127;
     int rtNrpnVal_ = 64;
     int rtMidiActivityHold_ = 0;
+    std::uint32_t rtLastCcRev_ = 0u;
     double sampleRate_ = 48000.0;
     std::array<char, 80> rtFallbackChars_{};
     std::array<bool, 80> rtFallbackUnder_{};
